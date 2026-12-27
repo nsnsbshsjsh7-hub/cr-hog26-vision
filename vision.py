@@ -1,4 +1,4 @@
-import os
+import os, time
 import cv2
 import numpy as np
 import onnxruntime as ort
@@ -37,7 +37,11 @@ def _load():
         lp = os.path.join(MDIR, fn)
         p[fn] = lp if os.path.exists(lp) else hf_hub_download(REPO, fn, local_dir=MDIR)
     opt = ort.SessionOptions()
-    opt.intra_op_num_threads = max(1, min(4, os.cpu_count() or 2))
+    opt.intra_op_num_threads = 1
+    opt.inter_op_num_threads = 1
+    opt.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+    opt.add_session_config_entry("session.intra_op.allow_spinning", "0")
+    opt.add_session_config_entry("session.inter_op.allow_spinning", "0")
     u = ort.InferenceSession(p["units_tiles.onnx"], opt, providers=["CPUExecutionProvider"])
     c = ort.InferenceSession(p["card_embedder.onnx"], opt, providers=["CPUExecutionProvider"])
     e = ort.InferenceSession(p["elixir_digits.onnx"], opt, providers=["CPUExecutionProvider"])
@@ -49,7 +53,7 @@ def _load():
     return u, c, e, t, nm, vc
 
 U_S, C_S, E_S, T_S, C_NM, C_VC = _load()
-LAST_HP = [2500, 2500]
+CACHE = {"hp": [2500, 2500], "hp_t": 0.0, "hand": ["blank"]*4, "h_sig": None}
 
 def ctc(probs):
     out = []
@@ -75,48 +79,65 @@ def tile_pct(tx, ty, tall=True):
 def parse(rgb):
     h, w = rgb.shape[:2]
     tall = (h / max(1, w)) > 1.92
-    if tall:
-        cw, ch = int(w*0.165), int(h*0.088)
-        boxes = [(int(w*cx-cw/2), int(h*0.905-ch/2), int(w*cx+cw/2), int(h*0.905+ch/2)) for cx in (0.312,0.5,0.688,0.875)]
-        src = rgb
-    else:
-        src = cv2.resize(rgb, (368, 652), interpolation=cv2.INTER_AREA)
-        boxes = [(87+i*66, 546, 87+i*66+61, 622) for i in range(4)]
-    crops = [src[max(0,y1):min(src.shape[0],y2), max(0,x1):min(src.shape[1],x2)] for (x1,y1,x2,y2) in boxes]
-    bat = np.stack([cv2.resize(c, (56, 72), interpolation=cv2.INTER_AREA) for c in crops])
-    v = C_S.run(["embeddings"], {"images": bat})[0]
-    v /= (np.linalg.norm(v, axis=1, keepdims=True) + 1e-8)
-    sims = v @ C_VC.T
-    hand, rdy, used = [], [], set()
-    for i in range(4):
-        pk = "blank"
-        for idx in np.argsort(-sims[i])[:10]:
-            nm = C_NM[idx].replace("_ev1", "")
-            if nm == "blank" or nm not in used:
-                pk = nm
-                if nm != "blank": used.add(nm)
-                break
-        hand.append(pk); rdy.append(colored(crops[i]))
+    now = time.time()
+    src = rgb if tall else cv2.resize(rgb, (368, 652), interpolation=cv2.INTER_AREA)
 
+    # 1) Fast Elixir bar first (0.2ms) -> skip heavy ONNX if not in battle!
     el_b, xs0, xs1 = 0, int(w*0.305), int(w*0.955)
     for ey in ([int(h*0.976),int(h*0.98),int(h*0.984)] if tall else [int(h*0.968),int(h*0.974),int(h*0.98)]):
         row = rgb[min(h-1, ey), xs0:xs1].astype(np.int32)
         idx = np.where((row[:,0]>155)&(row[:,2]>135)&(row[:,1]<145)&(row[:,0]+row[:,2]-2*row[:,1]>125))[0]
         if len(idx): el_b = max(el_b, min(10, int(np.ceil((idx[-1]+1)/((xs1-xs0)/10.0)))))
-    eb = rgb[int(h*0.962):int(h*0.996), int(w*0.255):int(w*0.325)] if tall else src[618:646, 100:132]
-    et, ec = ctc(E_S.run(["probs"], {"images": cv2.resize(eb, (32, 32))[None]})[0])[0]
-    el_o = int(et) if (et.isdigit() and 0 <= int(et) <= 10 and ec >= 0.72) else -1
-    el = el_o if (el_o >= 0 and (el_b > 0 or el_o > 0)) else el_b
-    in_bat = (el_b > 0) or (el_o >= 0 and any(c != "blank" for c in hand) and ec >= 0.85)
 
-    tbs = ([rgb[int(h*0.16):int(h*0.205), int(w*0.16):int(w*0.35)], rgb[int(h*0.16):int(h*0.205), int(w*0.65):int(w*0.84)]]
-           if tall else [src[104:136, 65:129], src[104:136, 245:309]])
-    tbat = np.stack([cv2.resize(tb, (80, 32)) for tb in tbs])
-    ehp = []
-    for i, (tt, tc) in enumerate(ctc(T_S.run(["probs"], {"images": tbat})[0])):
-        if tt.isdigit() and 1 <= int(tt) <= 5000 and tc >= 0.75: LAST_HP[i] = int(tt)
-        ehp.append(LAST_HP[i])
+    el = el_b
+    if el == 0:
+        eb = rgb[int(h*0.962):int(h*0.996), int(w*0.255):int(w*0.325)] if tall else src[618:646, 100:132]
+        et, ec = ctc(E_S.run(["probs"], {"images": cv2.resize(eb, (32, 32))[None]})[0])[0]
+        if et.isdigit() and 0 <= int(et) <= 10 and ec >= 0.85:
+            el = int(et)
+        else:
+            CACHE["h_sig"] = None
+            return {"in_battle": False, "elixir": 0, "hand": ["blank"]*4, "ready": [False]*4,
+                    "allies": [], "enemies": [], "enemy_hp": CACHE["hp"], "tall": tall}
 
+    # 2) Hand cards (cached when card thumbnails haven't changed!)
+    if tall:
+        cw, ch = int(w*0.165), int(h*0.088)
+        boxes = [(int(w*cx-cw/2), int(h*0.905-ch/2), int(w*cx+cw/2), int(h*0.905+ch/2)) for cx in (0.312,0.5,0.688,0.875)]
+    else:
+        boxes = [(87+i*66, 546, 87+i*66+61, 622) for i in range(4)]
+    crops = [src[max(0,y1):min(src.shape[0],y2), max(0,x1):min(src.shape[1],x2)] for (x1,y1,x2,y2) in boxes]
+    rdy = [colored(c) for c in crops]
+    sig = np.stack([cv2.resize(cv2.cvtColor(c, cv2.COLOR_RGB2GRAY), (12, 16)) for c in crops]).astype(np.int16)
+    if CACHE["h_sig"] is not None and float(np.abs(sig - CACHE["h_sig"]).mean()) < 12.0 and all(x != "blank" for x in CACHE["hand"]):
+        hand = list(CACHE["hand"])
+    else:
+        bat = np.stack([cv2.resize(c, (56, 72), interpolation=cv2.INTER_AREA) for c in crops])
+        v = C_S.run(["embeddings"], {"images": bat})[0]
+        v /= (np.linalg.norm(v, axis=1, keepdims=True) + 1e-8)
+        sims = v @ C_VC.T
+        hand, used = [], set()
+        for i in range(4):
+            pk = "blank"
+            for idx in np.argsort(-sims[i])[:10]:
+                nm = C_NM[idx].replace("_ev1", "")
+                if nm == "blank" or nm not in used:
+                    pk = nm
+                    if nm != "blank": used.add(nm)
+                    break
+            hand.append(pk)
+        CACHE["hand"], CACHE["h_sig"] = list(hand), sig
+
+    # 3) Enemy Princess Tower HPs (every 5s to save CPU!)
+    if now - CACHE["hp_t"] >= 5.0:
+        CACHE["hp_t"] = now
+        tbs = ([rgb[int(h*0.16):int(h*0.205), int(w*0.16):int(w*0.35)], rgb[int(h*0.16):int(h*0.205), int(w*0.65):int(w*0.84)]]
+               if tall else [src[104:136, 65:129], src[104:136, 245:309]])
+        tbat = np.stack([cv2.resize(tb, (80, 32)) for tb in tbs])
+        for i, (tt, tc) in enumerate(ctc(T_S.run(["probs"], {"images": tbat})[0])):
+            if tt.isdigit() and 1 <= int(tt) <= 5000 and tc >= 0.75: CACHE["hp"][i] = int(tt)
+
+    # 4) Arena 110-unit neural detector
     vw = (cv2.resize(rgb[int(h*0.06):int(h*0.745), int(w*0.022):int(w*0.978)], (352, 480), interpolation=cv2.INTER_AREA)
           if tall else src[33:513, 8:360])
     pr, of = U_S.run(["tile_probs", "foot_offsets"], {"images": np.ascontiguousarray(vw[None])})
@@ -134,5 +155,5 @@ def parse(rgb):
         if any((tx-px)**2 + (ty-py)**2 < 0.72 for (px, py) in pv): continue
         pv.append((tx, ty))
         (en if (ch % 2) else al).append({"u": u, "x": round(tx, 1), "y": round(ty, 1), "c": round(float(pr[ch,r,c]), 2)})
-    return {"in_battle": in_bat, "elixir": el, "hand": hand, "ready": rdy, "allies": al, "enemies": en, "enemy_hp": ehp, "tall": tall}
+    return {"in_battle": True, "elixir": el, "hand": hand, "ready": rdy, "allies": al, "enemies": en, "enemy_hp": list(CACHE["hp"]), "tall": tall}
 # END
