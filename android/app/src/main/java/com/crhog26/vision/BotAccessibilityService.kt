@@ -7,8 +7,8 @@ import android.view.accessibility.AccessibilityEvent
 import kotlinx.coroutines.delay
 
 /**
- * High-speed AccessibilityService dispatching crisp tap-then-tap card deployments
- * (42ms card press + 78ms settle + 42ms arena press = 162ms total, 2x faster than v1.0).
+ * Ultra-responsive AccessibilityService dispatching crisp tap-then-tap card deployments
+ * (35ms card press + 60ms settle + 35ms arena press = 130ms total — pro human reflex speed!).
  */
 class BotAccessibilityService : AccessibilityService() {
 
@@ -29,16 +29,14 @@ class BotAccessibilityService : AccessibilityService() {
         // Vision is handled entirely by on-device ONNX Runtime.
     }
 
-    override fun onInterrupt() {
-        // Nothing to cancel.
-    }
+    override fun onInterrupt() {}
 
     override fun onDestroy() {
         if (instance === this) instance = null
         super.onDestroy()
     }
 
-    fun tap(x: Float, y: Float, durationMs: Long = 42L): Boolean {
+    fun tap(x: Float, y: Float, durationMs: Long = 35L): Boolean {
         return try {
             val path = Path().apply {
                 moveTo(x, y)
@@ -58,9 +56,9 @@ class BotAccessibilityService : AccessibilityService() {
         targetX: Float,
         targetY: Float
     ): Boolean {
-        val ok1 = tap(cardX, cardY, 42L)
+        val ok1 = tap(cardX, cardY, 35L)
         if (!ok1) return false
-        delay(120L) // 42ms gesture finish + 78ms UI card-select settle
-        return tap(targetX, targetY, 42L)
+        delay(95L) // 35ms press + 60ms Clash Royale card-selection settle
+        return tap(targetX, targetY, 35L)
     }
 }

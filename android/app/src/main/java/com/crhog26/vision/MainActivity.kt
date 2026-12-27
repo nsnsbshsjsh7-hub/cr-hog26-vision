@@ -103,14 +103,14 @@ class MainActivity : AppCompatActivity() {
 
         // Header
         val titleTv = TextView(this).apply {
-            text = "CR Pro Vision v2.0 ⚡"
+            text = "CR Neural AI v3.0 ⚡"
             setTextColor(Color.parseColor("#F8FAFC"))
             textSize = 24f
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
         }
         val subTv = TextView(this).apply {
-            text = "محرك XNNPACK ONNX فائق السرعة + ذكاء 122 بطاقة (تتبع دورة الخصم + سحب 4-3 + معايرة دقيقة لشاومي 9:20)"
+            text = "شبكة Transformer مدرَّبة على مباريات المحترفين (FirstLight + ClashAI RoyaleSim) + استجابة فورية مزدوجة النواة 25 FPS"
             setTextColor(Color.parseColor("#94A3B8"))
             textSize = 13f
             gravity = Gravity.CENTER

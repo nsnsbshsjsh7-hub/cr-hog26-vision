@@ -119,6 +119,18 @@ object GameConstants {
         }
     }
 
+    fun screenPctToTile(px: Float, py: Float, tall: Boolean): Pair<Float, Float> {
+        return if (tall) {
+            val tx = ((px - 2.8f) / 94.4f * 18.0f - 0.5f).coerceIn(0f, 17.9f)
+            val ty = ((71.8f - py) / 60.2f * 32.0f - 0.5f).coerceIn(0f, 31.5f)
+            tx to ty
+        } else {
+            val tx = ((px - 9.1f) / 81.4f * 18.0f - 0.5f).coerceIn(0f, 17.9f)
+            val ty = ((77.75f - py) / 65.57f * 32.0f - 0.5f).coerceIn(0f, 31.5f)
+            tx to ty
+        }
+    }
+
     fun cardSlotCenterPct(slot: Int, tall: Boolean): Pair<Float, Float> {
         val idx = slot.coerceIn(0, 3)
         return if (tall) {
