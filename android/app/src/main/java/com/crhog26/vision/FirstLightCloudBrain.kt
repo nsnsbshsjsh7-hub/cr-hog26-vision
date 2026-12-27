@@ -79,16 +79,20 @@ object FirstLightCloudBrain {
     private var consecutiveFailures = 0
     private var lastProbeMs = 0L
 
+    fun isFastServer(): Boolean =
+        isOnline && (serverVersion.startsWith("5.1") || serverVersion.startsWith("5.2") || serverVersion >= "5.1")
+
     fun statusLabel(): String = when {
-        isOnline -> "متصل ✓ (${serverVersion.ifEmpty { "v5.0" }})"
+        isFastServer() -> "سريع ⚡ ($serverVersion)"
+        isOnline -> "قديم 5.0! حدّث Render"
         waking.get() -> "جاري الإيقاظ..."
         lastError.isNotEmpty() -> "احتياطي محلي"
         else -> "في الانتظار"
     }
 
-    /** Pre-warms the free Render server asynchronously so it is hot before the first battle starts. */
-    fun warmUpAsync(onStatus: ((Boolean) -> Unit)? = null) {
-        if (isOnline) {
+    /** Pre-warms or re-checks the free Render server asynchronously so it is hot before battle starts. */
+    fun warmUpAsync(force: Boolean = false, onStatus: ((Boolean) -> Unit)? = null) {
+        if (!force && isFastServer()) {
             onStatus?.invoke(true)
             return
         }

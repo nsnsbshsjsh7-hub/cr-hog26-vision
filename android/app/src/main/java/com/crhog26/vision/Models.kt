@@ -104,13 +104,14 @@ object GameConstants {
 
     /**
      * Pixel-accurate tile (tx in 0..17, ty in 0..31) -> screen percentage (0..100).
-     * Calibrated directly against real 9:20 (900x2000 Xiaomi: measured bridge center y=43.1%,
-     * bridge bottom y=45.35%, wood arena x=2.0%..96.0%, y=12.4%..73.6%) and 9:16 (368x652 CRBAB).
+     * Sub-pixel verified directly on user's 9:20 (900x2000 Xiaomi) screenshot:
+     * exact wooden board spans x = 2.0%..97.6% (span 95.6%), y = 11.8%..71.8% (span 60.0%),
+     * placing (9,0) on the playable tile behind King Tower and (16,14) cleanly below the right bridge!
      */
     fun tileToScreenPct(tx: Float, ty: Float, tall: Boolean): Pair<Float, Float> {
         return if (tall) {
-            val px = (2.0f + (tx + 0.5f) / 18.0f * 94.0f).coerceIn(4f, 96f)
-            val py = (73.6f - (ty + 0.5f) / 32.0f * 61.2f).coerceIn(13f, 73.2f)
+            val px = (2.0f + (tx + 0.5f) / 18.0f * 95.6f).coerceIn(3.5f, 96.5f)
+            val py = (71.8f - (ty + 0.5f) / 32.0f * 60.0f).coerceIn(12.2f, 71.2f)
             (px * 10f).roundToInt() / 10f to (py * 10f).roundToInt() / 10f
         } else {
             val px = (9.1f + (tx + 0.5f) / 18.0f * 81.4f).coerceIn(10f, 90f)
@@ -121,8 +122,8 @@ object GameConstants {
 
     fun screenPctToTile(px: Float, py: Float, tall: Boolean): Pair<Float, Float> {
         return if (tall) {
-            val tx = ((px - 2.0f) / 94.0f * 18.0f - 0.5f).coerceIn(0f, 17.9f)
-            val ty = ((73.6f - py) / 61.2f * 32.0f - 0.5f).coerceIn(0f, 31.5f)
+            val tx = ((px - 2.0f) / 95.6f * 18.0f - 0.5f).coerceIn(0f, 17.9f)
+            val ty = ((71.8f - py) / 60.0f * 32.0f - 0.5f).coerceIn(0f, 31.5f)
             tx to ty
         } else {
             val tx = ((px - 9.1f) / 81.4f * 18.0f - 0.5f).coerceIn(0f, 17.9f)

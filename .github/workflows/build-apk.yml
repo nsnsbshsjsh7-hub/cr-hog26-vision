@@ -89,24 +89,24 @@ jobs:
 
       - name: Rename APK Artifact
         run: |
-          cp android/app/build/outputs/apk/debug/app-debug.apk CRHog26Vision-v5.1.apk
-          ls -lh CRHog26Vision-v5.1.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk CRHog26Vision-v5.2.apk
+          ls -lh CRHog26Vision-v5.2.apk
 
       - name: Upload APK Workflow Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: CRHog26Vision-v5.1-APK
-          path: CRHog26Vision-v5.1.apk
+          name: CRHog26Vision-v5.2-APK
+          path: CRHog26Vision-v5.2.apk
 
       - name: Publish GitHub Release with Direct APK Download
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v5.1-apk"
+          TAG="v5.2-apk"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" CRHog26Vision-v5.1.apk --clobber
+            gh release upload "$TAG" CRHog26Vision-v5.2.apk --clobber
           else
-            gh release create "$TAG" CRHog26Vision-v5.1.apk \
-              --title "CR FirstLight Hall-of-Fame AI v5.1 — 4.3x Faster Server + Hybrid <4ms Emergency Reflex" \
-              --notes "v5.1 Major Speed & Stability Upgrade: 9s Render/4G timeout tolerance (eliminates false timeouts on free Render tier), 9.5s cloud-alive tracking, and <4ms local emergency defense reflex co-pilot paired with the 4.3x-faster static-cached FirstLight_CR Hall-of-Fame 12.68M cloud brain (HOF26 + ProAll 122 cards)."
+            gh release create "$TAG" CRHog26Vision-v5.2.apk \
+              --title "CR FirstLight Hall-of-Fame AI v5.2 — Atomic Drag-to-Deploy + Pixel-Exact Xiaomi Grid + 5x Faster Server" \
+              --notes "v5.2 Final Precision Upgrade: replaces 2-tap deploy with atomic single-finger drag-to-deploy (eliminates No-Card-Selected failures & auto-snaps near King Tower/bridges), sub-pixel exact Xiaomi 900x2000 board bounds (11.8%-71.8% Y, 2.0%-97.6% X), stale card-mismatch guard, expanded 2ms bridge enemy rescue, zero startup model-swap freeze, and live fast-server badge."
           fi

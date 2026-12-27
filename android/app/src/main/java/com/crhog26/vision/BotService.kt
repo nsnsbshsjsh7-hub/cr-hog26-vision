@@ -233,7 +233,7 @@ class BotService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val ch = NotificationChannel(
                 NOTIF_CHANNEL_ID,
-                "CR FirstLight HOF AI v5.1",
+                "CR FirstLight HOF AI v5.2",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
                 description = "On-Device 25-FPS Vision + FirstLight_CR Hall-of-Fame 12.68M Neural Brain"
@@ -257,7 +257,7 @@ class BotService : Service() {
 
         val notif: Notification = NotificationCompat.Builder(this, NOTIF_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_fg)
-            .setContentTitle("CR FirstLight HOF AI v5.1 👑")
+            .setContentTitle("CR FirstLight HOF AI v5.2 👑")
             .setContentText("رؤية محلية 25 FPS + عقل FirstLight قاعة المشاهير (12.68M)")
             .setOngoing(true)
             .setContentIntent(openIntent)
@@ -407,13 +407,13 @@ class BotService : Service() {
 
         // Thread 1: Ultra-Fast 25-FPS Local Reflex, Guardrails, & Tap Executor
         reflexJob = serviceScope.launch(reflexDispatcher) {
-            updateHud("تحميل رؤية FirstLight v5.1...", "5 نماذج ONNX محلية + ربط HOF Brain")
+            updateHud("تحميل رؤية FirstLight v5.2...", "5 نماذج ONNX محلية + ربط HOF Brain")
             try {
                 if (visionEngine == null) visionEngine = VisionEngine(applicationContext)
                 modelsReady = true
                 val ep = if (visionEngine?.xnnpackActive == true) "XNN⚡" else "CPU"
                 val srv = if (FirstLightCloudBrain.isOnline) "HOF✓" else "Wake..."
-                updateHud("v5.1 FirstLight جاهز ($ep | $srv)", "افتح كلاش رويال واضغط Start")
+                updateHud("v5.2 FirstLight جاهز ($ep | $srv)", "افتح كلاش رويال واضغط Start")
             } catch (e: Throwable) {
                 updateHud("خطأ تحميل الرؤية", e.message?.take(42) ?: "Error")
                 return@launch
@@ -516,9 +516,12 @@ class BotService : Service() {
                             if (pending != null && (nowMs - pending.createdMs) <= 1800L) {
                                 val dec = pending.decision
                                 val liveCard = st.hand.getOrNull(dec.slot) ?: "blank"
-                                val slotLocked = (dec.slot == lastPlayedSlot && dtPlay < 0.80)
+                                val cardMatches = dec.card.isEmpty() ||
+                                    CardDb.normalize(liveCard) == CardDb.normalize(dec.card)
+                                val slotLocked = (dec.slot == lastPlayedSlot && dtPlay < 0.95)
                                 val spec = CardDb.get(liveCard)
                                 val canPay = liveCard != "blank" &&
+                                    cardMatches &&
                                     !slotLocked &&
                                     (st.effectiveElixir + 0.25f >= spec.elixir)
                                 if (canPay) {
@@ -580,18 +583,17 @@ class BotService : Service() {
 
                         val targetLane = if (chosenAction.xPct < 50f) 0 else 1
                         val pocketOpen = st.enemyHp[targetLane] == 0
-                        // Calibrated directly on Xiaomi 900x2000: bridge bottom edge is at y=45.35%, so
-                        // minYPct=45.6f guarantees bridge Hog Riders & Ice Golems ALWAYS land cleanly on deployable wood!
+                        // Sub-pixel calibrated on Xiaomi 900x2000: river bottom=43.8%, playable wood bottom=71.8%
                         val minYPct = when {
-                            chosenAction.isSpell || chosenAction.isDeployAnywhere -> 12.8f
-                            pocketOpen -> if (st.tall) 35.0f else 36.5f
-                            else -> if (st.tall) 45.6f else 46.2f
+                            chosenAction.isSpell || chosenAction.isDeployAnywhere -> 12.2f
+                            pocketOpen -> if (st.tall) 34.0f else 36.5f
+                            else -> if (st.tall) 44.6f else 46.2f
                         }
-                        val maxYPct = if (st.tall) 73.2f else 76.0f
+                        val maxYPct = if (st.tall) 71.2f else 76.0f
                         val clampedYPct = chosenAction.yPct.coerceIn(minYPct, maxYPct)
 
                         val targetX = (realW * chosenAction.xPct / 100f + Random.nextInt(-3, 4))
-                            .coerceIn(realW * 0.04f, realW * 0.96f)
+                            .coerceIn(realW * 0.035f, realW * 0.965f)
                         val targetY = (realH * clampedYPct / 100f + Random.nextInt(-3, 4))
                             .coerceIn(realH * (minYPct / 100f), realH * (maxYPct / 100f))
 
@@ -603,7 +605,7 @@ class BotService : Service() {
                         ve.noteCardPlayed(chosenAction.slot, CardDb.cost(chosenAction.card))
                         lastPlaySec = SystemClock.elapsedRealtime() / 1000.0
                         lastPlayedSlot = chosenAction.slot
-                        delay(70L)
+                        delay(55L)
                     } else {
                         delay(if (closeEnemies.isNotEmpty()) 18L else 32L)
                     }
@@ -696,7 +698,7 @@ class BotService : Service() {
             }
 
             val statusTv = TextView(this).apply {
-                text = "CR FirstLight HOF AI v5.1..."
+                text = "CR FirstLight HOF AI v5.2..."
                 setTextColor(Color.WHITE)
                 textSize = 10.0f
                 typeface = Typeface.DEFAULT_BOLD

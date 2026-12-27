@@ -406,11 +406,11 @@ class VisionEngine(context: Context) {
             for (bi in bars.indices) {
                 if (usedBar[bi]) continue
                 val b = bars[bi]
-                // Strict deep-side guard: only rescue clear enemy HP bars walking inside our half!
-                if (b.y in 4.2f..13.2f && b.x in 1.2f..16.8f) {
+                // Rescue clear enemy HP bars approaching/crossing the bridge (including 2026 Evo/Champion skins!)
+                if (b.y in 4.2f..18.5f && b.x in 1.0f..17.0f) {
                     val nearAnyNeural = neural.any { n ->
                         val dx = b.x - n.x; val dy = b.y - n.y
-                        dx * dx + dy * dy < 10.24f // 3.2 tiles
+                        dx * dx + dy * dy < 9.0f // 3.0 tiles
                     }
                     if (!nearAnyNeural) {
                         val safeClass = if (b.unit == "giant") "giant" else "knight"
@@ -899,9 +899,9 @@ class VisionEngine(context: Context) {
                 val rOff = chOff + r * 36
                 for (c in 0 until 36) {
                     val rawP = tileProbsBuf[rOff + c]
-                    if (rawP >= 0.34f) {
+                    if (rawP >= 0.38f) {
                         val adjP = rawP * priorWeight
-                        if (adjP >= 0.33f) {
+                        if (adjP >= 0.37f) {
                             cands.add(CandidateDet(ch, r, c, adjP))
                         }
                     }

@@ -250,7 +250,8 @@ class FirstLightBrainManager:
 
         non_hog = [c for c in uniq if c not in HOG26_SC_SET]
         hog_hits = [c for c in uniq if c in HOG26_SC_SET]
-        is_hog26 = (len(non_hog) == 0 and len(hog_hits) >= 2) or (len(hog_hits) >= 6)
+        # Keep HOF26 loaded during initial blank-hand deal frames; only swap to ProAll once a real non-Hog2.6 card appears!
+        is_hog26 = (len(non_hog) == 0) or (len(hog_hits) >= 6)
 
         if requested_mode == "hof26":
             model_key = "HOF26"
@@ -607,7 +608,8 @@ class FirstLightBrainManager:
 
             el = float(np.clip(float(req.get("el", 0.0)), 0.0, 10.0))
             eff_thresh = self.gate_thresh * (0.72 if en_close > 0 else 1.0)
-            want_act = has_legal_deploy and (p_act >= eff_thresh or el >= 9.65)
+            overflow_ok = (el >= 9.65) and ((now_ts - bs.last_play_ts) >= 1.35)
+            want_act = has_legal_deploy and (p_act >= eff_thresh or overflow_ok)
 
             if want_act:
                 forced_batch = replace(

@@ -49,7 +49,7 @@ class MainActivity : AppCompatActivity() {
                 putExtra(BotService.EXTRA_DATA, result.data)
             }
             ContextCompat.startForegroundService(this, svcIntent)
-            Toast.makeText(this, "تم تشغيل FirstLight HOF v5.1! افتح كلاش رويال الآن", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "تم تشغيل FirstLight HOF v5.2! افتح كلاش رويال الآن", Toast.LENGTH_LONG).show()
             refreshStatuses()
             openClashRoyaleIfInstalled()
         } else {
@@ -76,8 +76,8 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         refreshStatuses()
-        if (!FirstLightCloudBrain.isOnline) {
-            FirstLightCloudBrain.warmUpAsync {
+        if (!FirstLightCloudBrain.isFastServer()) {
+            FirstLightCloudBrain.warmUpAsync(force = true) {
                 runOnUiThread { refreshStatuses() }
             }
         }
@@ -113,7 +113,7 @@ class MainActivity : AppCompatActivity() {
 
         // Header
         val titleTv = TextView(this).apply {
-            text = "CR FirstLight HOF AI v5.1 👑"
+            text = "CR FirstLight HOF AI v5.2 👑"
             setTextColor(Color.parseColor("#F8FAFC"))
             textSize = 23f
             typeface = Typeface.DEFAULT_BOLD
@@ -229,15 +229,16 @@ class MainActivity : AppCompatActivity() {
             "يستيقظ الخادم السحابي المجاني تلقائياً خلال ثوانٍ ليمنح البوت ذكاء 12.68M معامل (HOF26 لـ Hog 2.6 + ProAll لجميع الـ 122 بطاقة) بدون إرسال أي صور — وفقط 600 بايت بيانات!",
             "فحص / إيقاظ خادم FirstLight الآن"
         ) {
-            Toast.makeText(this, "جاري إيقاظ خادم FirstLight HOF...", Toast.LENGTH_SHORT).show()
-            FirstLightCloudBrain.warmUpAsync { ok ->
+            Toast.makeText(this, "جاري فحص خادم FirstLight...", Toast.LENGTH_SHORT).show()
+            FirstLightCloudBrain.warmUpAsync(force = true) { ok ->
                 runOnUiThread {
                     refreshStatuses()
-                    Toast.makeText(
-                        this,
-                        if (ok) "خادم FirstLight HOF جاهز 100% 👑" else "لا يزال يستيقظ (سيعمل الاحتياطي المحلي فوراً)",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    val msg = when {
+                        FirstLightCloudBrain.isFastServer() -> "خادم FirstLight السريع جاهز 100% ⚡👑"
+                        ok -> "الخادم يعمل بنسخة قديمة 5.0 (بطيئة!) — اضغط Manual Deploy في Render!"
+                        else -> "الخادم يستيقظ الآن (انتظر 30 ثانية واضغط فحص)"
+                    }
+                    Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
                 }
             }
             refreshStatuses()
@@ -259,7 +260,7 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         val lTitle = TextView(this).apply {
-            text = "5) تشغيل محرك FirstLight HOF v5.1"
+            text = "5) تشغيل محرك FirstLight HOF v5.2"
             setTextColor(Color.parseColor("#38BDF8"))
             textSize = 16f
             typeface = Typeface.DEFAULT_BOLD
@@ -284,7 +285,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         btnStartBot = Button(this).apply {
-            text = "تشغيل البوت الآن (FirstLight HOF v5.1 + رؤية 25 FPS) 👑"
+            text = "تشغيل البوت الآن (FirstLight HOF v5.2 + رؤية 25 FPS) 👑"
             setTextColor(Color.WHITE)
             textSize = 14.5f
             typeface = Typeface.DEFAULT_BOLD
@@ -385,7 +386,7 @@ class MainActivity : AppCompatActivity() {
         } else {
             true
         }
-        val srvOk = FirstLightCloudBrain.isOnline
+        val srvOk = FirstLightCloudBrain.isFastServer()
         val running = BotService.isRunningService
 
         setBadge(badgeOverlay, overlayOk)
