@@ -30,14 +30,13 @@ def decide(st):
 
     el, tall, en, al, now = st["elixir"], st["tall"], st["enemies"], st["allies"], time.time()
 
-    def go(s, c, tx, ty, r, is_def=False):
+    def go(s, c, tx, ty, r, def_lane=-1):
         px, py = tile_pct(tx, ty, tall)
-        lane = 0 if tx < 9 else 1
-        MEM["lp"], MEM["lt"], MEM["ll"] = c, now, lane
+        MEM["lp"], MEM["lt"], MEM["ll"] = c, now, (0 if tx < 9 else 1)
         if c in BLD: MEM["bldg_t"] = now
-        if is_def:
-            MEM["def_t"][lane] = now
-            MEM["def_en"][lane] = len([e for e in en if (0 if e["x"]<9 else 1) == lane and e["y"] <= 16.5])
+        if def_lane in (0, 1):
+            MEM["def_t"][def_lane] = now
+            MEM["def_en"][def_lane] = len([e for e in en if (0 if e["x"]<9 else 1) == def_lane and e["y"] <= 16.5])
         invalidate_hand()
         return {"a": "play", "s": s, "x": px, "y": py, "sp": 1 if (c in SP_S or c in SP_H) else 0, "r": r[:22], "card": c}
 
@@ -82,14 +81,14 @@ def decide(st):
             if at["u"] == "balloon" and at["y"] <= 11.0:
                 s, c = pick(st, ["musketeer","tesla","fireball","ice_spirit","arrows"])
                 if s >= 0:
-                    if c == "fireball": return go(s, c, at["x"], max(6.0, at["y"]-1.5), "FB Balloon", True)
-                    if c == "tesla": return go(s, c, 8.5 if rt else 9.5, 10.5, "Tesla Balloon", True)
-                    if c == "musketeer": return go(s, c, 7.0 if rt else 11.0, 8.0, "Musk Balloon", True)
-                    return go(s, c, at["x"], max(6.0, at["y"]-2.0), f"{c} Balloon", True)
+                    if c == "fireball": return go(s, c, at["x"], max(6.0, at["y"]-1.5), "FB Balloon", lane)
+                    if c == "tesla": return go(s, c, 8.5 if rt else 9.5, 10.5, "Tesla Balloon", lane)
+                    if c == "musketeer": return go(s, c, 7.0 if rt else 11.0, 8.0, "Musk Balloon", lane)
+                    return go(s, c, at["x"], max(6.0, at["y"]-2.0), f"{c} Balloon", lane)
             s, c = pick(st, ["musketeer","tesla","baby_dragon","archers","wizard","ice_spirit","arrows","firecracker","mega_minion","minions","electro_wizard","hunter"])
             if s >= 0:
-                if c in SP_S: return go(s, c, at["x"], max(5.5, at["y"]-1.0), f"{c} air", True)
-                return go(s, c, (8.5 if rt else 9.5) if c in BLD else (7.5 if rt else 10.5), 10.5 if c in BLD else 8.5, f"{c} air", True)
+                if c in SP_S: return go(s, c, at["x"], max(5.5, at["y"]-1.0), f"{c} air", lane)
+                return go(s, c, (8.5 if rt else 9.5) if c in BLD else (7.5 if rt else 10.5), 10.5 if c in BLD else 8.5, f"{c} air", lane)
 
         # 2b: Building-Targeters (Hog, Giant, RG, Golem, Ram, Royal Hogs) -> 4-3 Center Cannon Pull!
         bt = [e for e in lane_en if e["u"] in BT]
@@ -98,35 +97,35 @@ def decide(st):
             if not has_b:
                 s, c = pick(st, ["cannon","tesla","bomb_tower","inferno_tower","tombstone","goblin_cage"])
                 if s >= 0:
-                    return go(s, c, 8.0 if rt else 9.5, 10.5 if b["y"] >= 11.5 else 9.0, f"{c} kite {b['u']}", True)
+                    return go(s, c, 8.0 if rt else 9.5, 10.5 if b["y"] >= 11.5 else 9.0, f"{c} kite {b['u']}", lane)
             # Only add extra DPS if enemy is heavy/urgent or no defenders alive
             if urgent or len(lane_al) == 0:
                 s, c = pick(st, ["skeletons","ice_spirit","minipekka","musketeer","valkyrie","knight","ice_golem"])
                 if s >= 0:
                     tx = (7.5 if rt else 10.5) if c == "musketeer" else b["x"]
                     ty = 8.0 if c == "musketeer" else max(5.5, b["y"] - 1.5)
-                    return go(s, c, tx, ty, f"{c} vs {b['u']}", True)
+                    return go(s, c, tx, ty, f"{c} vs {b['u']}", lane)
             return {"a": "wait", "s": -1, "x": 50, "y": 50, "sp": 0, "r": f"Cannon OK E{el}"}
 
         # 2c: Swarm / Loggable threats (only Log/Arrows on >=2 small units or Princess/Dart/Goblin!)
         sw = [e for e in lane_en if e["u"] in SW]
         if len(sw) >= 2 or any(e["u"] in ("princess","dart_goblin","wall_breaker") for e in sw):
             s, c = pick(st, ["the_log","arrows","zap","giant_snowball","valkyrie","ice_spirit","ice_golem","bomber"])
-            if s >= 0: return go(s, c, sw[0]["x"], max(5.5, sw[0]["y"] - 1.5), f"{c} swarm", True)
+            if s >= 0: return go(s, c, sw[0]["x"], max(5.5, sw[0]["y"] - 1.5), f"{c} swarm", lane)
 
         # 2d: Heavy Melee / Medium Ground -> Opposite-Lane Ice Golem Kite, then Cannon/Skeletons/Musketeer!
         if t["y"] >= 9.5 and MEM["lp"] != "ice_golem":
             s, c = pick(st, ["ice_golem"])
-            if s >= 0: return go(s, c, 7.5 if rt else 10.5, 12.5, f"IG kite {t['u']}", True)
+            if s >= 0: return go(s, c, 7.5 if rt else 10.5, 12.5, f"IG kite {t['u']}", lane)
         if not has_b and (len(lane_en) >= 2 or t["u"] in ML or urgent):
             s, c = pick(st, ["cannon","tesla","bomb_tower","inferno_tower","tombstone"])
-            if s >= 0: return go(s, c, 8.0 if rt else 9.5, 10.0, f"{c} pull", True)
+            if s >= 0: return go(s, c, 8.0 if rt else 9.5, 10.0, f"{c} pull", lane)
         if urgent or len(lane_al) == 0:
             s, c = pick(st, ["skeletons","ice_spirit","valkyrie","knight","minipekka","musketeer","ice_golem"])
             if s >= 0:
                 tx = (7.5 if rt else 10.5) if c == "musketeer" else (8.5 if rt else 9.5)
                 ty = 7.5 if c == "musketeer" else max(6.0, min(11.5, t["y"] - 1.5))
-                return go(s, c, tx, ty, f"Def {c}", True)
+                return go(s, c, tx, ty, f"Def {c}", lane)
         return {"a": "wait", "s": -1, "x": 50, "y": 50, "sp": 0, "r": f"Save Def E{el}"}
 
     # Priority 3: High-Value Fireball Cluster (ONLY on >=2 fireball-value troops clustered!)
