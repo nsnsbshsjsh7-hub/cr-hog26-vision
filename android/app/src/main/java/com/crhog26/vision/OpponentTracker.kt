@@ -155,4 +155,15 @@ class OpponentTracker {
         val recent = definitelyNotInHand()
         return recent.any { it in setOf("skeleton_army", "goblin_gang", "barbarians", "minion_horde", "mini_pekka", "pekka") }
     }
+
+    fun seenOpponentCards(): Set<String> = oppDeckCards
+
+    fun opponentTotalPlays(): Int = oppPlayHistory.size
+
+    fun lastOpponentCard(): String? = oppPlayHistory.lastOrNull()
+
+    fun possibleOpponentHand(): Set<String> {
+        val notInHand = definitelyNotInHand()
+        return oppDeckCards.filterTo(HashSet()) { it !in notInHand }
+    }
 }

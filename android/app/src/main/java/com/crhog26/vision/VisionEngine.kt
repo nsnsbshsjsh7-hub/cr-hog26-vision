@@ -102,7 +102,7 @@ class VisionEngine(context: Context) {
     private data class CandidateDet(val ch: Int, val r: Int, val c: Int, val prob: Float)
 
     init {
-        val modelDir = File(context.filesDir, "models_v3").apply { mkdirs() }
+        val modelDir = File(context.filesDir, "models_v4").apply { mkdirs() }
         val assetFiles = listOf(
             "units_tiles.onnx",
             "card_embedder.onnx",
@@ -165,7 +165,8 @@ class VisionEngine(context: Context) {
     }
 
     private fun extractAssetIfNeeded(context: Context, assetName: String, outFile: File) {
-        if (outFile.exists() && outFile.length() > 0L) return
+        val assetLen = runCatching { context.assets.openFd(assetName).length }.getOrDefault(-1L)
+        if (outFile.exists() && outFile.length() > 0L && (assetLen <= 0L || outFile.length() == assetLen)) return
         val tmp = File(outFile.parentFile, "$assetName.tmp")
         context.assets.open(assetName).use { input ->
             FileOutputStream(tmp).use { output ->
@@ -298,11 +299,11 @@ class VisionEngine(context: Context) {
         val fastEn = scanLiveHpBars(pixels, w, h, tall, enemy = true, snap.enemyHp, snap.allyHp)
         val fastAl = scanLiveHpBars(pixels, w, h, tall, enemy = false, snap.enemyHp, snap.allyHp)
         val nnAgeMs = nowMs - snap.timestampMs
-        val nnEnemies = if (nnAgeMs <= 1900L) snap.enemies else emptyList()
-        val nnAllies = if (nnAgeMs <= 1900L) snap.allies else emptyList()
+        val nnEnemies = if (nnAgeMs <= 2100L) snap.enemies else emptyList()
+        val nnAllies = if (nnAgeMs <= 2100L) snap.allies else emptyList()
 
-        val fusedEnemies = fuseBarsWithNeural(fastEn, nnEnemies, includeUnmatchedNeural = nnAgeMs <= 1100L)
-        val fusedAllies = fuseBarsWithNeural(fastAl, nnAllies, includeUnmatchedNeural = nnAgeMs <= 1100L)
+        val fusedEnemies = fuseBarsWithNeural(fastEn, nnEnemies, includeUnmatchedNeural = nnAgeMs <= 1650L)
+        val fusedAllies = fuseBarsWithNeural(fastAl, nnAllies, includeUnmatchedNeural = nnAgeMs <= 1650L)
 
         return VisionState(
             inBattle = true,
@@ -332,7 +333,7 @@ class VisionEngine(context: Context) {
         val (allies, enemies) = runUnitsDetector(pixels, w, oppTracker)
 
         val nowMs = SystemClock.elapsedRealtime()
-        if (nowMs - lastHpMs >= 2400L) {
+        if (nowMs - lastHpMs >= 2200L) {
             lastHpMs = nowMs
             runTowerHpOcr(pixels, w, h, tall)
         }
@@ -349,44 +350,40 @@ class VisionEngine(context: Context) {
         )
     }
 
+    /**
+     * Fuses confirmed 110-class `units_tiles.onnx` neural detections with 2ms live HP-bar centers.
+     * CRITICAL FIX v4.0: Never injects unmatched raw HP-bar color blobs as fake "giant"/"knight"/"skeleton"
+     * classes (which previously poisoned OpponentTracker and triggered phantom panic plays!). Live HP bars
+     * strictly refine the real-time (x, y) motion of neural-confirmed troops between Thread-2 frames.
+     */
     private fun fuseBarsWithNeural(
         bars: List<DetectedUnit>,
         neural: List<DetectedUnit>,
         includeUnmatchedNeural: Boolean
     ): List<DetectedUnit> {
-        val out = ArrayList<DetectedUnit>(bars.size + neural.size)
-        val usedNeural = BooleanArray(neural.size)
-        for (b in bars) {
-            var bestI = -1
-            var bestD2 = 12.25f // within 3.5 tiles
-            for (ni in neural.indices) {
-                val n = neural[ni]
+        val out = ArrayList<DetectedUnit>(neural.size)
+        val usedBar = BooleanArray(bars.size)
+        for (n in neural) {
+            var bestB = -1
+            var bestD2 = 7.84f // within 2.8 tiles
+            for (bi in bars.indices) {
+                if (usedBar[bi]) continue
+                val b = bars[bi]
                 val dx = b.x - n.x
                 val dy = b.y - n.y
                 val d2 = dx * dx + dy * dy
                 if (d2 < bestD2) {
                     bestD2 = d2
-                    bestI = ni
+                    bestB = bi
                 }
             }
-            if (bestI >= 0) {
-                usedNeural[bestI] = true
-                // Live 25-FPS position from HP bar + exact neural unit class!
-                out.add(DetectedUnit(neural[bestI].unit, b.x, b.y, max(b.conf, neural[bestI].conf)))
-            } else {
-                out.add(b)
-            }
-        }
-        if (includeUnmatchedNeural) {
-            for (ni in neural.indices) {
-                if (usedNeural[ni]) continue
-                val n = neural[ni]
-                val dup = out.any { o ->
-                    val dx = o.x - n.x
-                    val dy = o.y - n.y
-                    dx * dx + dy * dy < 3.2f
-                }
-                if (!dup) out.add(n)
+            if (bestB >= 0) {
+                usedBar[bestB] = true
+                val b = bars[bestB]
+                // Smoothly blend live HP-bar position with neural foot position (keeps exact species!)
+                out.add(DetectedUnit(n.unit, b.x * 0.7f + n.x * 0.3f, b.y * 0.7f + n.y * 0.3f, n.conf))
+            } else if (includeUnmatchedNeural) {
+                out.add(n)
             }
         }
         return out

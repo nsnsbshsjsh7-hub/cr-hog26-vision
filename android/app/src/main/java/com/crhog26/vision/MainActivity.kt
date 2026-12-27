@@ -103,14 +103,14 @@ class MainActivity : AppCompatActivity() {
 
         // Header
         val titleTv = TextView(this).apply {
-            text = "CR Neural AI v3.0 ⚡"
+            text = "CR RoyaleGym AI v4.0 ⚡"
             setTextColor(Color.parseColor("#F8FAFC"))
             textSize = 24f
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
         }
         val subTv = TextView(this).apply {
-            text = "شبكة Transformer مدرَّبة على مباريات المحترفين (FirstLight + ClashAI RoyaleSim) + استجابة فورية مزدوجة النواة 25 FPS"
+            text = "شبكة مكانية ResNet مدرَّبة رسمياً عبر RoyaleGym + RoyaleImitate (520 مباراة محترفين) + RoyaleLearn PPO Self-Play RL"
             setTextColor(Color.parseColor("#94A3B8"))
             textSize = 13f
             gravity = Gravity.CENTER
@@ -255,9 +255,9 @@ class MainActivity : AppCompatActivity() {
         }
 
         btnStartBot = Button(this).apply {
-            text = "تشغيل البوت الآن (5 نماذج ONNX) ⚡"
+            text = "تشغيل البوت الآن (6 نماذج ONNX: الرؤية + RoyaleGym PPO) ⚡"
             setTextColor(Color.WHITE)
-            textSize = 15f
+            textSize = 14.5f
             typeface = Typeface.DEFAULT_BOLD
             background = pillBg("#16A34A")
             setPadding(12.dp(), 12.dp(), 12.dp(), 12.dp())

@@ -36,7 +36,7 @@ class BotAccessibilityService : AccessibilityService() {
         super.onDestroy()
     }
 
-    fun tap(x: Float, y: Float, durationMs: Long = 35L): Boolean {
+    fun tap(x: Float, y: Float, durationMs: Long = 48L): Boolean {
         return try {
             val path = Path().apply {
                 moveTo(x, y)
@@ -56,9 +56,9 @@ class BotAccessibilityService : AccessibilityService() {
         targetX: Float,
         targetY: Float
     ): Boolean {
-        val ok1 = tap(cardX, cardY, 35L)
+        val ok1 = tap(cardX, cardY, 48L)
         if (!ok1) return false
-        delay(95L) // 35ms press + 60ms Clash Royale card-selection settle
-        return tap(targetX, targetY, 35L)
+        delay(138L) // 48ms press + 90ms reliable MIUI/Clash Royale card-selection settle
+        return tap(targetX, targetY, 48L)
     }
 }

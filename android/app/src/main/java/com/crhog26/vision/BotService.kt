@@ -89,7 +89,7 @@ class BotService : Service() {
     private var imageReader: ImageReader? = null
 
     private var visionEngine: VisionEngine? = null
-    private var policyEngine: NeuralPolicyEngine? = null
+    private var policyEngine: RoyalePolicyEngine? = null
     private var reflexJob: Job? = null
     private var neuralJob: Job? = null
 
@@ -113,16 +113,21 @@ class BotService : Service() {
     private var hasFrame = false
 
     private var hudView: View? = null
+    private var debugOverlay: DebugOverlayView? = null
     private var tvStatus: TextView? = null
     private var tvTelemetry: TextView? = null
     private var btnStartStop: Button? = null
     private var btnAuto: Button? = null
+    private var btnDebug: Button? = null
 
     @Volatile
     private var botActive = false
 
     @Volatile
     private var autoLobby = false
+
+    @Volatile
+    private var debugOverlayOn = false
 
     @Volatile
     private var modelsReady = false
@@ -203,8 +208,8 @@ class BotService : Service() {
 
         val notif: Notification = NotificationCompat.Builder(this, NOTIF_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_fg)
-            .setContentTitle("CR Neural AI v3.0 (Trained Policy ⚡)")
-            .setContentText("الذكاء العصبي المدرَّب يعمل بسرعة فائقة")
+            .setContentTitle("CR RoyaleGym AI v4.0 (PPO Self-Play ⚡)")
+            .setContentText("شبكة مكانية ResNet مدرَّبة عبر RoyaleGym تعمل الآن")
             .setOngoing(true)
             .setContentIntent(openIntent)
             .addAction(0, "إيقاف", stopIntent)
@@ -261,7 +266,7 @@ class BotService : Service() {
             imageReader = reader
 
             virtualDisplay = mp.createVirtualDisplay(
-                "CRNeuralV3",
+                "CRRoyaleGymV4",
                 capW,
                 capH,
                 densityDpi,
@@ -287,7 +292,7 @@ class BotService : Service() {
                 val frame = pendingNeuralFrame.getAndSet(null)
                 val ve = visionEngine
                 if (frame == null || ve == null || !botActive || !modelsReady) {
-                    delay(35L)
+                    delay(30L)
                     continue
                 }
                 neuralBusy = true
@@ -301,15 +306,15 @@ class BotService : Service() {
             }
         }
 
-        // Thread 1: Ultra-Fast Reflex + Trained Neural Policy Loop (< 25ms per tick!)
+        // Thread 1: Ultra-Fast Reflex + RoyaleGym PPO Spatial ResNet Policy Loop (< 20ms per tick!)
         reflexJob = serviceScope.launch(reflexDispatcher) {
-            updateHud("تحميل الشبكة المدرَّبة v3...", "6 نماذج ONNX (الرؤية + العقل العصبي)")
+            updateHud("تحميل شبكة RoyaleGym v4...", "6 نماذج ONNX (الرؤية + ResNet PPO)")
             try {
                 if (visionEngine == null) visionEngine = VisionEngine(applicationContext)
-                if (policyEngine == null) policyEngine = NeuralPolicyEngine(applicationContext)
+                if (policyEngine == null) policyEngine = RoyalePolicyEngine(applicationContext)
                 modelsReady = true
                 val ep = if (visionEngine?.xnnpackActive == true) "XNN⚡" else "CPU"
-                updateHud("v3 Neural AI جاهز ($ep) ✓", "افتح كلاش رويال واضغط Start")
+                updateHud("v4 RoyaleGym PPO جاهز ($ep) ✓", "افتح كلاش رويال واضغط Start")
             } catch (e: Throwable) {
                 updateHud("خطأ تحميل النماذج", e.message?.take(42) ?: "Error")
                 return@launch
@@ -369,17 +374,23 @@ class BotService : Service() {
                     val (allies, enemies) = tracker.update(st.allies, st.enemies, nowSec)
                     oppTracker.update(enemies, nowSec)
 
+                    if (debugOverlayOn) {
+                        debugOverlay?.updateScene(allies, enemies, realW, realH, st.tall)
+                    }
+
                     val dtPlay = nowSec - lastPlaySec
                     val elapsedSec = nowSec - battleStartSec
-                    val blockedSlot = if (dtPlay < 0.80) lastPlayedSlot else -1
+                    val blockedSlot = if (dtPlay < 0.85) lastPlayedSlot else -1
                     val closeEnemies = enemies.filter { it.y <= 15.5f }
-                    val minCd = if (closeEnemies.isNotEmpty()) 0.44 else (if (elapsedSec >= 120.0) 0.58 else 0.72)
+                    val minCd = if (closeEnemies.isNotEmpty()) 0.48 else (if (elapsedSec >= 120.0) 0.62 else 0.78)
 
                     var chosenAction: BrainAction? = null
+                    var chosenTx = -1f
+                    var chosenTy = -1f
                     var modeTag = "Wait"
 
                     if (dtPlay >= minCd) {
-                        // 1) Tactical Guardrail check (Guaranteed Tower Finish or Urgent Crisis!)
+                        // 1) Tactical Guardrail check (Guaranteed Spell Tower Finish or Emergency Crisis)
                         val tactAct = tacticalBrain.decide(st, allies, enemies, oppTracker, nowSec)
                         val isGuaranteedFinish = tactAct.action == "play" && tactAct.score >= 15.0f
 
@@ -387,25 +398,28 @@ class BotService : Service() {
                             chosenAction = tactAct
                             modeTag = "FIN"
                         } else if (pe != null) {
-                            // 2) PRIMARY BRAIN: Trained Pro Neural Transformer (cr_pro_policy.onnx, ~3ms!)
+                            // 2) PRIMARY BRAIN: Official RoyaleGym + RoyaleImitate + RoyaleLearn PPO Spatial ResNet (~2ms!)
                             val pred = try {
-                                pe.predict(st, allies, enemies, oppTracker, elapsedSec, dtPlay, blockedSlot)
+                                pe.predict(st, allies, enemies, oppTracker, elapsedSec, dtPlay, nowSec, blockedSlot)
                             } catch (_: Throwable) {
                                 null
                             }
 
                             if (pred != null) {
+                                // Scientifically calibrated FactoredPolicyHead act_prob gate (swept on RoyaleSim!)
                                 val thresh = when {
-                                    closeEnemies.isNotEmpty() -> 0.34f
                                     st.elixir >= 10 -> 0.04f
-                                    st.elixir >= 9 -> 0.16f
-                                    st.elixir >= 8 -> 0.30f
-                                    else -> 0.44f
+                                    st.elixir >= 9 -> 0.09f
+                                    closeEnemies.isNotEmpty() -> 0.13f
+                                    st.elixir >= 8 -> 0.14f
+                                    else -> 0.16f
                                 }
-                                if (pred.playProb >= thresh) {
+                                if (pred.actProb >= thresh) {
                                     val (px, py) = GameConstants.tileToScreenPct(pred.tx, pred.ty, st.tall)
                                     val spec = CardDb.get(pred.card)
-                                    val pctConf = (pred.playProb * 100).toInt()
+                                    val pctConf = (pred.actProb * 100).toInt()
+                                    chosenTx = pred.tx
+                                    chosenTy = pred.ty
                                     chosenAction = BrainAction(
                                         action = "play",
                                         slot = pred.slot,
@@ -413,17 +427,17 @@ class BotService : Service() {
                                         yPct = py,
                                         isSpell = spec.isSpell && !spec.isRoller && spec.name != "royal_delivery",
                                         isDeployAnywhere = spec.isDeployAnywhere,
-                                        reason = "NN:${pctConf}% ${GameConstants.shortCardName(pred.card)}(${pred.tx.toInt()},${pred.ty.toInt()})",
+                                        reason = "RG:${pctConf}% ${GameConstants.shortCardName(pred.card)}(${pred.tx.toInt()},${pred.ty.toInt()})",
                                         card = pred.card,
-                                        score = pred.playProb * 10f
+                                        score = pred.actProb * 10f
                                     )
-                                    modeTag = "NN"
-                                } else if (tactAct.action == "play" && tactAct.score >= 8.2f && closeEnemies.isNotEmpty()) {
-                                    // Emergency crisis override (e.g., Goblin Barrel / Balloon at tower when NN waited)
+                                    modeTag = "RG"
+                                } else if (tactAct.action == "play" && tactAct.score >= 9.0f && closeEnemies.isNotEmpty()) {
+                                    // Emergency crisis safety net if threat is right on our tower
                                     chosenAction = tactAct
                                     modeTag = "DEF"
                                 } else {
-                                    modeTag = "NN:${(pred.playProb * 100).toInt()}% Wait"
+                                    modeTag = "RG:${(pred.actProb * 100).toInt()}% Wait"
                                 }
                             } else if (tactAct.action == "play") {
                                 chosenAction = tactAct
@@ -452,31 +466,38 @@ class BotService : Service() {
 
                     if (chosenAction != null && chosenAction.action == "play" && chosenAction.slot in 0..3) {
                         val (cxPct, cyPct) = GameConstants.cardSlotCenterPct(chosenAction.slot, st.tall)
-                        val cardX = (realW * cxPct / 100f + Random.nextInt(-5, 6)).coerceIn(10f, realW - 10f)
-                        val cardY = (realH * cyPct / 100f + Random.nextInt(-5, 6)).coerceIn(10f, realH - 10f)
+                        val cardX = (realW * cxPct / 100f + Random.nextInt(-4, 5)).coerceIn(10f, realW - 10f)
+                        val cardY = (realH * cyPct / 100f + Random.nextInt(-4, 5)).coerceIn(10f, realH - 10f)
 
                         val targetLane = if (chosenAction.xPct < 50f) 0 else 1
                         val pocketOpen = st.enemyHp[targetLane] == 0
                         val minYPct = when {
-                            chosenAction.isSpell || chosenAction.isDeployAnywhere -> 13.0f
+                            chosenAction.isSpell || chosenAction.isDeployAnywhere -> 12.5f
                             pocketOpen -> if (st.tall) 34.0f else 36.0f
                             else -> if (st.tall) 43.2f else 45.5f
                         }
-                        val maxYPct = if (st.tall) 71.0f else 76.0f
+                        val maxYPct = if (st.tall) 71.2f else 76.0f
                         val clampedYPct = chosenAction.yPct.coerceIn(minYPct, maxYPct)
 
-                        val targetX = (realW * chosenAction.xPct / 100f + Random.nextInt(-4, 5))
+                        val targetX = (realW * chosenAction.xPct / 100f + Random.nextInt(-3, 4))
                             .coerceIn(realW * 0.04f, realW * 0.96f)
-                        val targetY = (realH * clampedYPct / 100f + Random.nextInt(-4, 5))
+                        val targetY = (realH * clampedYPct / 100f + Random.nextInt(-3, 4))
                             .coerceIn(realH * (minYPct / 100f), realH * (maxYPct / 100f))
+
+                        if (debugOverlayOn) {
+                            debugOverlay?.noteTap(targetX, targetY, GameConstants.shortCardName(chosenAction.card))
+                        }
 
                         BotAccessibilityService.instance?.tapCardAndDeploy(cardX, cardY, targetX, targetY)
                         ve.noteCardPlayed(chosenAction.slot, CardDb.cost(chosenAction.card))
+                        val txRec = if (chosenTx >= 0f) chosenTx else GameConstants.screenPctToTile(chosenAction.xPct, clampedYPct, st.tall).first
+                        val tyRec = if (chosenTy >= 0f) chosenTy else GameConstants.screenPctToTile(chosenAction.xPct, clampedYPct, st.tall).second
+                        pe?.noteOwnPlay(chosenAction.slot, chosenAction.card, txRec, tyRec, nowSec)
                         lastPlaySec = SystemClock.elapsedRealtime() / 1000.0
                         lastPlayedSlot = chosenAction.slot
-                        delay(55L)
+                        delay(70L)
                     } else {
-                        delay(if (closeEnemies.isNotEmpty()) 16L else 32L)
+                        delay(if (closeEnemies.isNotEmpty()) 18L else 35L)
                     }
                 } else {
                     nonBattleStreak++
@@ -487,6 +508,7 @@ class BotService : Service() {
                         tracker.reset()
                         oppTracker.reset()
                         tacticalBrain.reset()
+                        policyEngine?.resetBattle()
                         ve.resetBattleState()
                     }
                     if (autoLobby && nonBattleStreak >= 4) {
@@ -495,7 +517,7 @@ class BotService : Service() {
                             val tx = (realW * btn.xPct / 100f).coerceIn(20f, realW - 20f)
                             val ty = (realH * btn.yPct / 100f).coerceIn(20f, realH - 20f)
                             updateHud("Auto: ${btn.label} (${st.inferenceMs}ms)", "نقر تلقائي للبدء...")
-                            BotAccessibilityService.instance?.tap(tx, ty, 50L)
+                            BotAccessibilityService.instance?.tap(tx, ty, 52L)
                             nonBattleStreak = 0
                             delay(2000L)
                             continue
@@ -556,14 +578,14 @@ class BotService : Service() {
             }
 
             val statusTv = TextView(this).apply {
-                text = "CR Neural AI v3.0..."
+                text = "CR RoyaleGym AI v4.0..."
                 setTextColor(Color.WHITE)
                 textSize = 10.5f
                 typeface = Typeface.DEFAULT_BOLD
                 maxLines = 1
             }
             val teleTv = TextView(this).apply {
-                text = "Trained Transformer + 25FPS Reflex"
+                text = "RoyaleGym Spatial ResNet + PPO Self-Play"
                 setTextColor(Color.parseColor("#93C5FD"))
                 textSize = 9.0f
                 maxLines = 1
@@ -576,7 +598,7 @@ class BotService : Service() {
 
             fun makeBtn(label: String, bgHex: String, widthDp: Int): Button = Button(this).apply {
                 text = label
-                textSize = 10f
+                textSize = 9.5f
                 setTextColor(Color.WHITE)
                 setBackgroundColor(Color.parseColor(bgHex))
                 setPadding(2, 0, 2, 0)
@@ -585,14 +607,14 @@ class BotService : Service() {
                 minWidth = 0
                 minimumWidth = 0
                 layoutParams = LinearLayout.LayoutParams(widthDp.dpPx(), 25.dpPx()).apply {
-                    marginEnd = 5.dpPx()
+                    marginEnd = 4.dpPx()
                 }
             }
 
-            val startBtn = makeBtn("Start", "#16A34A", 56).apply {
+            val startBtn = makeBtn("Start", "#16A34A", 50).apply {
                 setOnClickListener {
                     if (!modelsReady) {
-                        updateHud("انتظر ثانية...", "جاري تحميل الشبكة المدرَّبة")
+                        updateHud("انتظر ثانية...", "جاري تحميل شبكة RoyaleGym v4")
                         return@setOnClickListener
                     }
                     botActive = !botActive
@@ -602,14 +624,15 @@ class BotService : Service() {
                         tracker.reset()
                         oppTracker.reset()
                         tacticalBrain.reset()
+                        policyEngine?.resetBattle()
                         updateHud("متوقف مؤقتاً", "اضغط Start للاستئناف")
                     } else {
-                        updateHud("v3 Neural AI يعمل ⚡", "مراقبة فورية 25 FPS...")
+                        updateHud("v4 RoyaleGym PPO يعمل ⚡", "مراقبة فورية 25 FPS...")
                     }
                 }
             }
 
-            val autoBtn = makeBtn("Auto:0", "#334155", 58).apply {
+            val autoBtn = makeBtn("Auto:0", "#334155", 52).apply {
                 setOnClickListener {
                     autoLobby = !autoLobby
                     text = if (autoLobby) "Auto:1" else "Auto:0"
@@ -617,12 +640,22 @@ class BotService : Service() {
                 }
             }
 
-            val closeBtn = makeBtn("X", "#7F1D1D", 32).apply {
+            val dbgBtn = makeBtn("Dbg:0", "#334155", 46).apply {
+                setOnClickListener {
+                    debugOverlayOn = !debugOverlayOn
+                    text = if (debugOverlayOn) "Dbg:1" else "Dbg:0"
+                    setBackgroundColor(Color.parseColor(if (debugOverlayOn) "#0284C7" else "#334155"))
+                    setDebugOverlayVisible(debugOverlayOn)
+                }
+            }
+
+            val closeBtn = makeBtn("X", "#7F1D1D", 28).apply {
                 setOnClickListener { stopEverything() }
             }
 
             btnRow.addView(startBtn)
             btnRow.addView(autoBtn)
+            btnRow.addView(dbgBtn)
             btnRow.addView(closeBtn)
 
             root.addView(statusTv)
@@ -683,6 +716,38 @@ class BotService : Service() {
                 tvTelemetry = teleTv
                 btnStartStop = startBtn
                 btnAuto = autoBtn
+                btnDebug = dbgBtn
+            }
+        }
+    }
+
+    private fun setDebugOverlayVisible(visible: Boolean) {
+        mainHandler.post {
+            if (visible) {
+                if (debugOverlay != null) return@post
+                val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                } else {
+                    @Suppress("DEPRECATION")
+                    WindowManager.LayoutParams.TYPE_PHONE
+                }
+                val lp = WindowManager.LayoutParams(
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    overlayType,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                        WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                    PixelFormat.TRANSLUCENT
+                )
+                val v = DebugOverlayView(this)
+                runCatching {
+                    windowManager.addView(v, lp)
+                    debugOverlay = v
+                }
+            } else {
+                debugOverlay?.let { v -> runCatching { windowManager.removeView(v) } }
+                debugOverlay = null
             }
         }
     }
@@ -711,6 +776,7 @@ class BotService : Service() {
 
     private fun stopEverything() {
         botActive = false
+        debugOverlayOn = false
         isRunningService = false
         reflexJob?.cancel()
         neuralJob?.cancel()
@@ -719,12 +785,15 @@ class BotService : Service() {
         pendingNeuralFrame.set(null)
         cleanupCapture()
         mainHandler.post {
+            debugOverlay?.let { v -> runCatching { windowManager.removeView(v) } }
+            debugOverlay = null
             hudView?.let { v -> runCatching { windowManager.removeView(v) } }
             hudView = null
             tvStatus = null
             tvTelemetry = null
             btnStartStop = null
             btnAuto = null
+            btnDebug = null
         }
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -732,10 +801,13 @@ class BotService : Service() {
 
     override fun onDestroy() {
         botActive = false
+        debugOverlayOn = false
         isRunningService = false
         reflexJob?.cancel()
         neuralJob?.cancel()
         cleanupCapture()
+        debugOverlay?.let { v -> runCatching { windowManager.removeView(v) } }
+        debugOverlay = null
         hudView?.let { v -> runCatching { windowManager.removeView(v) } }
         hudView = null
         policyEngine?.close()

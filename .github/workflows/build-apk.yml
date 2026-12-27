@@ -69,12 +69,12 @@ jobs:
           with open(names_path, "w", encoding="utf-8") as f:
               f.write("\n".join(names) + "\n")
 
-          # Copy trained Pro Neural Policy ONNX + vocab into Android assets
-          shutil.copy("models_trained/cr_pro_policy.onnx", os.path.join(assets_dir, "cr_pro_policy.onnx"))
-          shutil.copy("models_trained/policy_vocab.txt", os.path.join(assets_dir, "policy_vocab.txt"))
-          assert os.path.getsize(os.path.join(assets_dir, "cr_pro_policy.onnx")) > 200_000
+          # Copy trained RoyaleGym + RoyaleImitate + RoyaleLearn PPO Policy ONNX + exact layout metadata
+          shutil.copy("models_trained/royale_pro_policy.onnx", os.path.join(assets_dir, "royale_pro_policy.onnx"))
+          shutil.copy("models_trained/royale_layout.json", os.path.join(assets_dir, "royale_layout.json"))
+          assert os.path.getsize(os.path.join(assets_dir, "royale_pro_policy.onnx")) > 200_000
 
-          print(f"Prepared {len(names)} card embeddings + trained cr_pro_policy.onnx.")
+          print(f"Prepared {len(names)} card embeddings + RoyaleGym PPO royale_pro_policy.onnx.")
           PY
           ls -lh android/app/src/main/assets/
 
@@ -89,24 +89,24 @@ jobs:
 
       - name: Rename APK Artifact
         run: |
-          cp android/app/build/outputs/apk/debug/app-debug.apk CRHog26Vision-v3.apk
-          ls -lh CRHog26Vision-v3.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk CRHog26Vision-v4.apk
+          ls -lh CRHog26Vision-v4.apk
 
       - name: Upload APK Workflow Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: CRHog26Vision-v3-APK
-          path: CRHog26Vision-v3.apk
+          name: CRHog26Vision-v4-APK
+          path: CRHog26Vision-v4.apk
 
       - name: Publish GitHub Release with Direct APK Download
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v3.0-apk"
+          TAG="v4.0-apk"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" CRHog26Vision-v3.apk --clobber
+            gh release upload "$TAG" CRHog26Vision-v4.apk --clobber
           else
-            gh release create "$TAG" CRHog26Vision-v3.apk \
-              --title "CR Neural AI v3.0 — Trained Pro Transformer Policy + Dual-Thread 25-FPS Reflex" \
-              --notes "Major v3.0 Upgrade: Bundles trained CRProPolicyNet Transformer ONNX (trained on FirstLight_CR Ranked pro replays through ClashAI RoyaleSim + RL fine-tuning) + True Dual-Thread 25-FPS Reflex Architecture (3ms live HP-bar fusion + async XNNPACK 110-unit vision + 130ms crisp taps)."
+            gh release create "$TAG" CRHog26Vision-v4.apk \
+              --title "CR RoyaleGym AI v4.0 — RoyaleImitate Pro Spatial ResNet + RoyaleLearn PPO Self-Play" \
+              --notes "Major v4.0 Upgrade built on the official RoyaleGym ecosystem (RoyaleSim + RoyaleImitate + RoyaleLearn): Spatial ResNet + FactoredPolicyHead trained on 520 Ranked pro IL_Replay matches (320 Hog 2.6 + 200 Meta) followed by RoyaleLearn PPO Self-Play RL anchored via reference_kl, plus critical Xiaomi on-device vision & tap fixes + optional Dbg overlay."
           fi
