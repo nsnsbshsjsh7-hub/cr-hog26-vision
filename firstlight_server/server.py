@@ -1,7 +1,8 @@
-"""Ultra-lean FastAPI server for the v5.0 Hall-of-Fame FirstLight_CR Brain (Render Free Tier 512MB).
+"""Ultra-lean FastAPI server for the v5.2 Hall-of-Fame FirstLight_CR Brain (Render Free Tier 512MB).
 
 Binds port immediately (<1s) while loading the INT8 Hall-of-Fame FirstLight_CR model in a background thread
 so Render health checks NEVER time out on 0.1 vCPU free instances!
+Build: v5.2-fast-cached-live
 """
 from __future__ import annotations
 
