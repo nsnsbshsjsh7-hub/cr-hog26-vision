@@ -3,3 +3,8 @@ __pycache__/
 *.pyc
 cr_hf.js
 requirements.txt
+android/.gradle/
+android/build/
+android/app/build/
+android/app/src/main/assets/
+*.apk

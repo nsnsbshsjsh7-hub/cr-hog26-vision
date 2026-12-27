@@ -1,0 +1,106 @@
+name: Build Offline Android APK
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'android/**'
+      - '.github/workflows/build-apk.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Download 5 MIT ONNX Vision Models & Prepare Android Assets
+        run: |
+          pip install --quiet numpy
+          python3 - <<'PY'
+          import os, urllib.request
+          import numpy as np
+
+          base_url = "https://huggingface.co/PBatch23888/clashroyale/resolve/main/"
+          assets_dir = "android/app/src/main/assets"
+          os.makedirs(assets_dir, exist_ok=True)
+
+          for fn in (
+              "units_tiles.onnx",
+              "card_embedder.onnx",
+              "elixir_digits.onnx",
+              "tower_hp_digits.onnx",
+          ):
+              out_path = os.path.join(assets_dir, fn)
+              print(f"Downloading {fn}...")
+              urllib.request.urlretrieve(base_url + fn, out_path)
+              assert os.path.getsize(out_path) > 100_000, f"{fn} download too small!"
+
+          npz_path = "/tmp/card_embeddings.npz"
+          print("Downloading card_embeddings.npz...")
+          urllib.request.urlretrieve(base_url + "card_embeddings.npz", npz_path)
+
+          d = np.load(npz_path, allow_pickle=True)
+          names = [str(x) for x in d["names"].tolist()]
+          vecs = d["vectors"].astype(np.float32)
+          vecs /= (np.linalg.norm(vecs, axis=1, keepdims=True) + 1e-8)
+
+          bin_path = os.path.join(assets_dir, "card_embeddings.bin")
+          vecs.astype("<f4").tofile(bin_path)
+
+          names_path = os.path.join(assets_dir, "card_names.txt")
+          with open(names_path, "w", encoding="utf-8") as f:
+              f.write("\n".join(names) + "\n")
+
+          print(f"Prepared {len(names)} card embeddings ({os.path.getsize(bin_path)} bytes).")
+          PY
+          ls -lh android/app/src/main/assets/
+
+      - name: Set up Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Build Debug APK
+        working-directory: android
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Rename APK Artifact
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk CRHog26Vision.apk
+          ls -lh CRHog26Vision.apk
+
+      - name: Upload APK Workflow Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CRHog26Vision-APK
+          path: CRHog26Vision.apk
+
+      - name: Publish GitHub Release with Direct APK Download
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v1.0-apk"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" CRHog26Vision.apk --clobber
+          else
+            gh release create "$TAG" CRHog26Vision.apk \
+              --title "CR Hog 2.6 Vision — Offline ONNX APK (v1.0)" \
+              --notes "100% Free Offline Android APK running all 5 MIT PBatch23888/clashroyale ONNX Computer Vision models natively on your phone's ARM64 CPU (~80ms, zero internet latency) + Multi-Frame Velocity UnitTracker + Pro Hog 2.6 Tactical Brain."
+          fi

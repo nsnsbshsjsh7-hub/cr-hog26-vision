@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">CR Hog 2.6 Vision</string>
+    <string name="accessibility_label">CR Hog 2.6 Vision Tapper</string>
+    <string name="accessibility_desc">Performs screen taps inside Clash Royale based on on-device ONNX Computer Vision decisions.</string>
+</resources>
