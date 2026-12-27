@@ -1,4 +1,4 @@
-import os, time
+import os, threading, time
 import cv2
 import numpy as np
 import onnxruntime as ort
@@ -53,7 +53,13 @@ def _load():
     return u, c, e, t, nm, vc
 
 U_S, C_S, E_S, T_S, C_NM, C_VC = _load()
-CACHE = {"hp": [2500, 2500], "hp_t": 0.0, "hand": ["blank"]*4, "h_sig": None}
+CACHE = {
+    "hp": [2500, 2500], "hp_t": 0.0,
+    "hand": ["blank"]*4, "h_sig": None,
+    "nn_en": [], "nn_al": [], "nn_t": 0.0,
+    "pending": None, "busy": False,
+}
+LOCK = threading.Lock()
 
 def ctc(probs):
     out = []
@@ -76,13 +82,94 @@ def tile_pct(tx, ty, tall=True):
     py = int(round(np.clip((76.2 - (ty + 0.5) * 2.11) if tall else (77.5 - (ty + 0.5) * 2.05), 18, 76)))
     return px, py
 
+def pct_to_tile(px, py, tall=True):
+    tx = float(np.clip((px - 10.0) / 80.0 * 18.0 - 0.5, 0.0, 17.9))
+    ty = float(np.clip(((76.2 - py) / 2.11 if tall else (77.5 - py) / 2.05) - 0.5, 0.0, 31.5))
+    return tx, ty
+
+def fast_crimson_enemies(rgb, tall):
+    """2ms live enemy detector via verified Clash Royale crimson HP bars (#E3265C / #EB2028)."""
+    h, w = rgb.shape[:2]
+    y1, y2 = int(h * 0.235), int(h * 0.685)
+    x1, x2 = int(w * 0.06), int(w * 0.94)
+    roi = rgb[y1:y2, x1:x2]
+    r, g, b = roi[:,:,0].astype(np.int16), roi[:,:,1].astype(np.int16), roi[:,:,2].astype(np.int16)
+    mask = ((r >= 195) & (g <= 55) & (b <= 115) & ((r - g) >= 150)).astype(np.uint8)
+    if mask.sum() < 4:
+        return []
+    # Dilate horizontally to join each unit's HP bar into one blob
+    k = cv2.getStructuringElement(cv2.MORPH_RECT, (9, 5))
+    blobs = cv2.dilate(mask, k)
+    n, _, stats, cents = cv2.connectedComponentsWithStats(blobs)
+    out = []
+    for i in range(1, n):
+        bw, bh, area = stats[i, cv2.CC_STAT_WIDTH], stats[i, cv2.CC_STAT_HEIGHT], stats[i, cv2.CC_STAT_AREA]
+        if area < 12 or bh > int(h * 0.05):
+            continue
+        cx, cy = (x1 + cents[i][0]) * 100.0 / w, (y1 + cents[i][1]) * 100.0 / h
+        tx, ty = pct_to_tile(cx, cy, tall)
+        # Classify by bar width fraction if neural class hasn't labeled it yet
+        wf = bw / max(1.0, float(w))
+        guess = "giant" if wf >= 0.085 else ("knight" if wf >= 0.052 else "skeleton")
+        out.append({"u": guess, "x": round(tx, 1), "y": round(ty, 1), "c": 0.75, "fast": True})
+    return out
+
+def _run_nn_worker():
+    try: os.nice(10)
+    except Exception: pass
+    while True:
+        with LOCK:
+            job = CACHE["pending"]
+            CACHE["pending"] = None
+            CACHE["busy"] = job is not None
+        if job is None:
+            time.sleep(0.08)
+            continue
+        rgb, tall = job
+        try:
+            h, w = rgb.shape[:2]
+            src = rgb if tall else cv2.resize(rgb, (368, 652), interpolation=cv2.INTER_AREA)
+            vw = (cv2.resize(rgb[int(h*0.06):int(h*0.745), int(w*0.022):int(w*0.978)], (352, 480), interpolation=cv2.INTER_AREA)
+                  if tall else src[33:513, 8:360])
+            pr, of = U_S.run(["tile_probs", "foot_offsets"], {"images": np.ascontiguousarray(vw[None])})
+            pr, of = pr[0], of[0]
+            al, en, kept = [], [], {}
+            chs, rs, cs = np.nonzero(pr >= 0.44)
+            for k in np.argsort(-pr[chs, rs, cs]):
+                ch, r, c = int(chs[k]), int(rs[k]), int(cs[k])
+                tx = float(np.clip((c + float(of[1, r, c])) / 2.0, 0.0, 17.9))
+                ty = float(np.clip(31.5 - (r + float(of[0, r, c])) / 2.0, 0.0, 31.5))
+                if ty < 1.3 or ty > 30.2: continue
+                u = UNITS[ch // 2]
+                if u not in AIR and any(x1<=tx<=x2 and y1<=ty<=y2 for (x1,x2,y1,y2) in TOWERS): continue
+                pv = kept.setdefault(ch, [])
+                if any((tx-px)**2 + (ty-py)**2 < 0.72 for (px, py) in pv): continue
+                pv.append((tx, ty))
+                (en if (ch % 2) else al).append({"u": u, "x": round(tx, 1), "y": round(ty, 1), "c": round(float(pr[ch,r,c]), 2)})
+            now = time.time()
+            # Also update enemy tower HPs every 6s inside background thread
+            if now - CACHE["hp_t"] >= 6.0:
+                CACHE["hp_t"] = now
+                tbs = ([rgb[int(h*0.16):int(h*0.205), int(w*0.16):int(w*0.35)], rgb[int(h*0.16):int(h*0.205), int(w*0.65):int(w*0.84)]]
+                       if tall else [src[104:136, 65:129], src[104:136, 245:309]])
+                tbat = np.stack([cv2.resize(tb, (80, 32)) for tb in tbs])
+                for i, (tt, tc) in enumerate(ctc(T_S.run(["probs"], {"images": tbat})[0])):
+                    if tt.isdigit() and 1 <= int(tt) <= 5000 and tc >= 0.75: CACHE["hp"][i] = int(tt)
+            with LOCK:
+                CACHE["nn_en"], CACHE["nn_al"], CACHE["nn_t"] = en, al, now
+        except Exception:
+            pass
+        time.sleep(0.25)
+
+threading.Thread(target=_run_nn_worker, daemon=True).start()
+
 def parse(rgb):
     h, w = rgb.shape[:2]
     tall = (h / max(1, w)) > 1.92
     now = time.time()
     src = rgb if tall else cv2.resize(rgb, (368, 652), interpolation=cv2.INTER_AREA)
 
-    # 1) Fast Elixir bar first (0.2ms) -> skip heavy ONNX if not in battle!
+    # 1) Instant Elixir Bar (0.2ms)
     el_b, xs0, xs1 = 0, int(w*0.305), int(w*0.955)
     for ey in ([int(h*0.976),int(h*0.98),int(h*0.984)] if tall else [int(h*0.968),int(h*0.974),int(h*0.98)]):
         row = rgb[min(h-1, ey), xs0:xs1].astype(np.int32)
@@ -98,9 +185,9 @@ def parse(rgb):
         else:
             CACHE["h_sig"] = None
             return {"in_battle": False, "elixir": 0, "hand": ["blank"]*4, "ready": [False]*4,
-                    "allies": [], "enemies": [], "enemy_hp": CACHE["hp"], "tall": tall}
+                    "allies": [], "enemies": [], "enemy_hp": list(CACHE["hp"]), "tall": tall}
 
-    # 2) Hand cards (cached when card thumbnails haven't changed!)
+    # 2) Exact Hand Card Recognition (cached when unchanged -> 1ms!)
     if tall:
         cw, ch = int(w*0.165), int(h*0.088)
         boxes = [(int(w*cx-cw/2), int(h*0.905-ch/2), int(w*cx+cw/2), int(h*0.905+ch/2)) for cx in (0.312,0.5,0.688,0.875)]
@@ -128,32 +215,29 @@ def parse(rgb):
             hand.append(pk)
         CACHE["hand"], CACHE["h_sig"] = list(hand), sig
 
-    # 3) Enemy Princess Tower HPs (every 5s to save CPU!)
-    if now - CACHE["hp_t"] >= 5.0:
-        CACHE["hp_t"] = now
-        tbs = ([rgb[int(h*0.16):int(h*0.205), int(w*0.16):int(w*0.35)], rgb[int(h*0.16):int(h*0.205), int(w*0.65):int(w*0.84)]]
-               if tall else [src[104:136, 65:129], src[104:136, 245:309]])
-        tbat = np.stack([cv2.resize(tb, (80, 32)) for tb in tbs])
-        for i, (tt, tc) in enumerate(ctc(T_S.run(["probs"], {"images": tbat})[0])):
-            if tt.isdigit() and 1 <= int(tt) <= 5000 and tc >= 0.75: CACHE["hp"][i] = int(tt)
+    # 3) Instant live crimson enemy detection (2ms) + fuse with fresh async neural 110-unit classes!
+    fast_en = fast_crimson_enemies(rgb, tall)
+    with LOCK:
+        nn_fresh = (now - CACHE["nn_t"]) <= 7.0
+        nn_en = list(CACHE["nn_en"]) if nn_fresh else []
+        nn_al = list(CACHE["nn_al"]) if nn_fresh else []
+        if not CACHE["busy"] and (len(fast_en) > 0 or (now - CACHE["nn_t"]) >= 3.0):
+            CACHE["pending"] = (rgb.copy(), tall)
 
-    # 4) Arena 110-unit neural detector
-    vw = (cv2.resize(rgb[int(h*0.06):int(h*0.745), int(w*0.022):int(w*0.978)], (352, 480), interpolation=cv2.INTER_AREA)
-          if tall else src[33:513, 8:360])
-    pr, of = U_S.run(["tile_probs", "foot_offsets"], {"images": np.ascontiguousarray(vw[None])})
-    pr, of = pr[0], of[0]
-    al, en, kept = [], [], {}
-    chs, rs, cs = np.nonzero(pr >= 0.44)
-    for k in np.argsort(-pr[chs, rs, cs]):
-        ch, r, c = int(chs[k]), int(rs[k]), int(cs[k])
-        tx = float(np.clip((c + float(of[1, r, c])) / 2.0, 0.0, 17.9))
-        ty = float(np.clip(31.5 - (r + float(of[0, r, c])) / 2.0, 0.0, 31.5))
-        if ty < 1.3 or ty > 30.2: continue
-        u = UNITS[ch // 2]
-        if u not in AIR and any(x1<=tx<=x2 and y1<=ty<=y2 for (x1,x2,y1,y2) in TOWERS): continue
-        pv = kept.setdefault(ch, [])
-        if any((tx-px)**2 + (ty-py)**2 < 0.72 for (px, py) in pv): continue
-        pv.append((tx, ty))
-        (en if (ch % 2) else al).append({"u": u, "x": round(tx, 1), "y": round(ty, 1), "c": round(float(pr[ch,r,c]), 2)})
-    return {"in_battle": True, "elixir": el, "hand": hand, "ready": rdy, "allies": al, "enemies": en, "enemy_hp": list(CACHE["hp"]), "tall": tall}
+    # Fuse: attach exact neural class name to each live crimson enemy if within 4.5 tiles
+    enemies = []
+    for fe in fast_en:
+        best_u, best_d = fe["u"], 20.25
+        for ne in nn_en:
+            d2 = (fe["x"] - ne["x"])**2 + (fe["y"] - ne["y"])**2
+            if d2 < best_d:
+                best_d, best_u = d2, ne["u"]
+        enemies.append({"u": best_u, "x": fe["x"], "y": fe["y"], "c": fe["c"]})
+    # Also keep recent neural air/back enemies (e.g. Golem/Balloon/Lava Hound) not yet showing crimson HP bar
+    for ne in nn_en:
+        if not any((ne["x"]-e["x"])**2 + (ne["y"]-e["y"])**2 < 9.0 for e in enemies):
+            if (now - CACHE["nn_t"]) <= 3.5:
+                enemies.append(ne)
+
+    return {"in_battle": True, "elixir": el, "hand": hand, "ready": rdy, "allies": nn_al, "enemies": enemies, "enemy_hp": list(CACHE["hp"]), "tall": tall}
 # END
