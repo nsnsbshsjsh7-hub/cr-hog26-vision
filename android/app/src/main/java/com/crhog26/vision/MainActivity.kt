@@ -34,6 +34,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var badgeOverlay: TextView
     private lateinit var badgeAccess: TextView
     private lateinit var badgeNotif: TextView
+    private lateinit var badgeServer: TextView
     private lateinit var badgeEngine: TextView
     private lateinit var btnStartBot: Button
     private lateinit var btnStopBot: Button
@@ -48,7 +49,7 @@ class MainActivity : AppCompatActivity() {
                 putExtra(BotService.EXTRA_DATA, result.data)
             }
             ContextCompat.startForegroundService(this, svcIntent)
-            Toast.makeText(this, "تم تشغيل الرؤية الحاسوبية! افتح كلاش رويال الآن", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "تم تشغيل FirstLight HOF v5.0! افتح كلاش رويال الآن", Toast.LENGTH_LONG).show()
             refreshStatuses()
             openClashRoyaleIfInstalled()
         } else {
@@ -66,11 +67,20 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(buildUi())
         refreshStatuses()
+        // Pre-warm the free FirstLight_CR Hall-of-Fame server immediately so it's hot before match 1!
+        FirstLightCloudBrain.warmUpAsync {
+            runOnUiThread { refreshStatuses() }
+        }
     }
 
     override fun onResume() {
         super.onResume()
         refreshStatuses()
+        if (!FirstLightCloudBrain.isOnline) {
+            FirstLightCloudBrain.warmUpAsync {
+                runOnUiThread { refreshStatuses() }
+            }
+        }
     }
 
     private fun buildUi(): View {
@@ -103,18 +113,18 @@ class MainActivity : AppCompatActivity() {
 
         // Header
         val titleTv = TextView(this).apply {
-            text = "CR RoyaleGym AI v4.0 ⚡"
+            text = "CR FirstLight HOF AI v5.0 👑"
             setTextColor(Color.parseColor("#F8FAFC"))
-            textSize = 24f
+            textSize = 23f
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
         }
         val subTv = TextView(this).apply {
-            text = "شبكة مكانية ResNet مدرَّبة رسمياً عبر RoyaleGym + RoyaleImitate (520 مباراة محترفين) + RoyaleLearn PPO Self-Play RL"
+            text = "رؤية حاسوبية محلية 25 FPS (5 نماذج ONNX) + عقل FirstLight_CR قاعة المشاهير (12.68M معامل + ذاكرة LSTM 512 — يتقن Hog 2.6 وجميع الـ 122 بطاقة!)"
             setTextColor(Color.parseColor("#94A3B8"))
-            textSize = 13f
+            textSize = 12.5f
             gravity = Gravity.CENTER
-            setPadding(0, 6.dp(), 0, 16.dp())
+            setPadding(0, 6.dp(), 0, 14.dp())
         }
         root.addView(titleTv)
         root.addView(subTv)
@@ -214,6 +224,25 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        badgeServer = addStepCard(
+            "4) عقل FirstLight_CR قاعة المشاهير (مجاني 100%)",
+            "يستيقظ الخادم السحابي المجاني تلقائياً خلال ثوانٍ ليمنح البوت ذكاء 12.68M معامل (HOF26 لـ Hog 2.6 + ProAll لجميع الـ 122 بطاقة) بدون إرسال أي صور — وفقط 600 بايت بيانات!",
+            "فحص / إيقاظ خادم FirstLight الآن"
+        ) {
+            Toast.makeText(this, "جاري إيقاظ خادم FirstLight HOF...", Toast.LENGTH_SHORT).show()
+            FirstLightCloudBrain.warmUpAsync { ok ->
+                runOnUiThread {
+                    refreshStatuses()
+                    Toast.makeText(
+                        this,
+                        if (ok) "خادم FirstLight HOF جاهز 100% 👑" else "لا يزال يستيقظ (سيعمل الاحتياطي المحلي فوراً)",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+            refreshStatuses()
+        }
+
         // Launch Card
         val launchCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -230,7 +259,7 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         val lTitle = TextView(this).apply {
-            text = "4) تشغيل محرك الرؤية ONNX"
+            text = "5) تشغيل محرك FirstLight HOF v5.0"
             setTextColor(Color.parseColor("#38BDF8"))
             textSize = 16f
             typeface = Typeface.DEFAULT_BOLD
@@ -248,14 +277,14 @@ class MainActivity : AppCompatActivity() {
         lTop.addView(badgeEngine)
 
         val lDesc = TextView(this).apply {
-            text = "عند ظهور نافذة تسجيل الشاشة اختر (الشاشة بالكامل / Entire screen) ثم ابدأ اللعب واضغط Start من الشريط العائم."
+            text = "اختر (الشاشة بالكامل / Entire screen) ثم افتح كلاش رويال واضغط Start من الشريط العائم. يكتشف البوت تشكيلتك تلقائياً (HOF26 لـ Hog 2.6 أو ProAll لأي تشكيلة أخرى!)."
             setTextColor(Color.parseColor("#E2E8F0"))
             textSize = 12.5f
             setPadding(0, 6.dp(), 0, 12.dp())
         }
 
         btnStartBot = Button(this).apply {
-            text = "تشغيل البوت الآن (6 نماذج ONNX: الرؤية + RoyaleGym PPO) ⚡"
+            text = "تشغيل البوت الآن (FirstLight HOF v5.0 + رؤية 25 FPS) 👑"
             setTextColor(Color.WHITE)
             textSize = 14.5f
             typeface = Typeface.DEFAULT_BOLD
@@ -303,7 +332,7 @@ class MainActivity : AppCompatActivity() {
 
         // Footer note
         val noteTv = TextView(this).apply {
-            text = "تشكيلة Hog 2.6 المثالية: راكب الخنزير، الفارسة، المدفع، غولم الجليد، روح الجليد، الهياكل، كرة النار، الجذع (ويدعم أيضاً التشكيلات الأخرى تلقائياً).\nتنبيه: يُفضّل التجربة على حساب تجريبي أو معارك ودية."
+            text = "يدعم تشكيلة Hog 2.6 بنموذج قاعة المشاهير (HOF26) وجميع الـ 122 بطاقة وأي تشكيلة أخرى بنموذج ProAll تلقائياً.\nتنبيه: يُفضّل التجربة على حساب تجريبي أو معارك ودية."
             setTextColor(Color.parseColor("#64748B"))
             textSize = 11.5f
             gravity = Gravity.CENTER
@@ -356,11 +385,13 @@ class MainActivity : AppCompatActivity() {
         } else {
             true
         }
+        val srvOk = FirstLightCloudBrain.isOnline
         val running = BotService.isRunningService
 
         setBadge(badgeOverlay, overlayOk)
         setBadge(badgeAccess, accessOk)
         setBadge(badgeNotif, notifOk)
+        setBadge(badgeServer, srvOk, okText = FirstLightCloudBrain.statusLabel(), failText = FirstLightCloudBrain.statusLabel())
         setBadge(badgeEngine, running, okText = "يعمل ✓", failText = "متوقف")
         btnStopBot.visibility = if (running) View.VISIBLE else View.GONE
     }

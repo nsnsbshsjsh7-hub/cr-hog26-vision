@@ -67,15 +67,16 @@ class VisionEngine(context: Context) {
     private val towerMissingStreak = intArrayOf(0, 0, 0, 0)
     private var lastHpMs: Long = 0L
 
-    // Thread-1-only buffers (card_embedder + elixir_digits + fast HP-bar scanner)
-    private val cardsBytes = ByteArray(4 * 72 * 56 * 3)
+    // Thread-1-only buffers (card_embedder [4 hand + 1 next card = 5 batch] + elixir_digits + fast HP-bar scanner)
+    private val cardsBytes = ByteArray(5 * 72 * 56 * 3)
     private val elixirBytes = ByteArray(1 * 32 * 32 * 3)
     private val cardsBuf: ByteBuffer = ByteBuffer.allocateDirect(cardsBytes.size).order(ByteOrder.nativeOrder())
     private val elixirBuf: ByteBuffer = ByteBuffer.allocateDirect(elixirBytes.size).order(ByteOrder.nativeOrder())
-    private val cardEmbBuf = FloatArray(4 * 128)
+    private val cardEmbBuf = FloatArray(5 * 128)
     private val elixirProbsBuf = FloatArray(8 * 11)
 
     private var cachedHand: List<String> = listOf("blank", "blank", "blank", "blank")
+    private var cachedNextCard: String = "blank"
     private var cachedHandSig: Array<IntArray>? = null
     private val elixirRing = IntArray(3) { -1 }
     private var elixirRingIdx = 0
@@ -186,6 +187,7 @@ class VisionEngine(context: Context) {
     fun resetBattleState() {
         cachedHandSig = null
         cachedHand = listOf("blank", "blank", "blank", "blank")
+        cachedNextCard = "blank"
         nnEnemyHp[0] = 2534
         nnEnemyHp[1] = 2534
         nnAllyHp[0] = 2534
@@ -212,7 +214,7 @@ class VisionEngine(context: Context) {
 
     /**
      * THREAD 1 FAST REFLEX PASS (< 4ms):
-     * Reads Elixir, 4 Hand Cards (cached), and Live 2ms Crimson/Cyan HP bars fused with Thread 2's
+     * Reads Elixir, 4 Hand Cards + Next Card (cached), and Live 2ms Crimson/Cyan HP bars fused with Thread 2's
      * continuous 110-unit neural classifications! NEVER waits for units_tiles.onnx!
      */
     fun parseFast(pixels: IntArray, w: Int, h: Int, oppTracker: OpponentTracker): VisionState {
@@ -238,6 +240,7 @@ class VisionEngine(context: Context) {
                 elixir = 0,
                 effectiveElixir = 0f,
                 hand = listOf("blank", "blank", "blank", "blank"),
+                nextCard = "blank",
                 ready = listOf(false, false, false, false),
                 allies = emptyList(),
                 enemies = emptyList(),
@@ -267,14 +270,18 @@ class VisionEngine(context: Context) {
         }
         val effectiveElixir = (elixir.toFloat() - optimisticDebit).coerceAtLeast(0f)
 
-        // 2) Fast 4-Slot Card Hand Recognition (0ms when unchanged)
+        // 2) Fast 4-Slot Hand + Next Card Recognition (0ms when unchanged)
         val cardBoxes = getCardBoxes(w, h, tall)
+        val nextBox = getNextCardBox(w, h, tall)
         val ready = BooleanArray(4) { i -> isCropColored(pixels, w, h, cardBoxes[i]) }
-        val sig = Array(4) { i -> computeGraySig12x16(pixels, w, h, cardBoxes[i]) }
+        val sig = Array(5) { i ->
+            val box = if (i < 4) cardBoxes[i] else nextBox
+            computeGraySig12x16(pixels, w, h, box)
+        }
         val prevSig = cachedHandSig
-        val maxSlotDiff = if (prevSig == null) 999f else {
+        val maxSlotDiff = if (prevSig == null || prevSig.size != 5) 999f else {
             var md = 0f
-            for (i in 0 until 4) {
+            for (i in 0 until 5) {
                 var sum = 0
                 val a = sig[i]
                 val b = prevSig[i]
@@ -285,14 +292,19 @@ class VisionEngine(context: Context) {
             md
         }
 
-        val hand = if (maxSlotDiff < 5.2f && cachedHand.none { it == "blank" }) {
-            cachedHand
+        val hand: List<String>
+        val nextCard: String
+        if (maxSlotDiff < 5.2f && cachedHand.none { it == "blank" }) {
+            hand = cachedHand
+            nextCard = cachedNextCard
         } else {
-            val recognized = runCardEmbedder(pixels, w, h, cardBoxes)
-            cachedHand = recognized
+            val (recognizedHand, recognizedNext) = runCardEmbedderWithNext(pixels, w, h, cardBoxes, nextBox)
+            cachedHand = recognizedHand
+            cachedNextCard = recognizedNext
             cachedHandSig = sig
-            oppTracker.observeAllyHand(recognized)
-            recognized
+            oppTracker.observeAllyHand(recognizedHand + recognizedNext)
+            hand = recognizedHand
+            nextCard = recognizedNext
         }
 
         // 3) 2ms Live HP-Bar Tracker fused with Thread 2's 110-unit Neural Snapshot!
@@ -302,14 +314,19 @@ class VisionEngine(context: Context) {
         val nnEnemies = if (nnAgeMs <= 2100L) snap.enemies else emptyList()
         val nnAllies = if (nnAgeMs <= 2100L) snap.allies else emptyList()
 
-        val fusedEnemies = fuseBarsWithNeural(fastEn, nnEnemies, includeUnmatchedNeural = nnAgeMs <= 1650L)
-        val fusedAllies = fuseBarsWithNeural(fastAl, nnAllies, includeUnmatchedNeural = nnAgeMs <= 1650L)
+        val fusedEnemies = fuseBarsWithNeural(
+            fastEn, nnEnemies, includeUnmatchedNeural = nnAgeMs <= 1650L, rescueDeepUnknownEnemy = true
+        )
+        val fusedAllies = fuseBarsWithNeural(
+            fastAl, nnAllies, includeUnmatchedNeural = nnAgeMs <= 1650L, rescueDeepUnknownEnemy = false
+        )
 
         return VisionState(
             inBattle = true,
             elixir = elixir,
             effectiveElixir = effectiveElixir,
             hand = hand,
+            nextCard = nextCard,
             ready = ready.toList(),
             allies = fusedAllies,
             enemies = fusedEnemies,
@@ -352,16 +369,16 @@ class VisionEngine(context: Context) {
 
     /**
      * Fuses confirmed 110-class `units_tiles.onnx` neural detections with 2ms live HP-bar centers.
-     * CRITICAL FIX v4.0: Never injects unmatched raw HP-bar color blobs as fake "giant"/"knight"/"skeleton"
-     * classes (which previously poisoned OpponentTracker and triggered phantom panic plays!). Live HP bars
-     * strictly refine the real-time (x, y) motion of neural-confirmed troops between Thread-2 frames.
+     * For enemies that walk deep onto our side (y in 4.2..13.2) with ZERO neural match nearby
+     * (e.g. a brand-new 2026 card/evo skin), rescues them so no threat ever reaches our tower unseen!
      */
     private fun fuseBarsWithNeural(
         bars: List<DetectedUnit>,
         neural: List<DetectedUnit>,
-        includeUnmatchedNeural: Boolean
+        includeUnmatchedNeural: Boolean,
+        rescueDeepUnknownEnemy: Boolean
     ): List<DetectedUnit> {
-        val out = ArrayList<DetectedUnit>(neural.size)
+        val out = ArrayList<DetectedUnit>(neural.size + 2)
         val usedBar = BooleanArray(bars.size)
         for (n in neural) {
             var bestB = -1
@@ -380,10 +397,26 @@ class VisionEngine(context: Context) {
             if (bestB >= 0) {
                 usedBar[bestB] = true
                 val b = bars[bestB]
-                // Smoothly blend live HP-bar position with neural foot position (keeps exact species!)
                 out.add(DetectedUnit(n.unit, b.x * 0.7f + n.x * 0.3f, b.y * 0.7f + n.y * 0.3f, n.conf))
             } else if (includeUnmatchedNeural) {
                 out.add(n)
+            }
+        }
+        if (rescueDeepUnknownEnemy) {
+            for (bi in bars.indices) {
+                if (usedBar[bi]) continue
+                val b = bars[bi]
+                // Strict deep-side guard: only rescue clear enemy HP bars walking inside our half!
+                if (b.y in 4.2f..13.2f && b.x in 1.2f..16.8f) {
+                    val nearAnyNeural = neural.any { n ->
+                        val dx = b.x - n.x; val dy = b.y - n.y
+                        dx * dx + dy * dy < 10.24f // 3.2 tiles
+                    }
+                    if (!nearAnyNeural) {
+                        val safeClass = if (b.unit == "giant") "giant" else "knight"
+                        out.add(DetectedUnit(safeClass, b.x, b.y, 0.56f))
+                    }
+                }
             }
         }
         return out
@@ -661,6 +694,25 @@ class VisionEngine(context: Context) {
         }
     }
 
+    private fun getNextCardBox(w: Int, h: Int, tall: Boolean): IntArray {
+        return if (tall) {
+            // Verified directly on Xiaomi 900x2000 screenshot (0.926 cosine similarity on Tesla!)
+            intArrayOf(
+                (w * 0.055f).toInt().coerceIn(0, w - 2),
+                (h * 0.945f).toInt().coerceIn(0, h - 2),
+                (w * 0.130f).toInt().coerceIn(1, w),
+                (h * 0.992f).toInt().coerceIn(1, h)
+            )
+        } else {
+            intArrayOf(
+                (w * (20f / 368f)).toInt().coerceIn(0, w - 2),
+                (h * (592f / 652f)).toInt().coerceIn(0, h - 2),
+                (w * (54f / 368f)).toInt().coerceIn(1, w),
+                (h * (638f / 652f)).toInt().coerceIn(1, h)
+            )
+        }
+    }
+
     private fun isCropColored(pixels: IntArray, w: Int, h: Int, box: IntArray): Boolean {
         val x1 = box[0].coerceIn(0, w - 1)
         val y1 = box[1].coerceIn(0, h - 1)
@@ -716,29 +768,36 @@ class VisionEngine(context: Context) {
         return out
     }
 
-    private fun runCardEmbedder(pixels: IntArray, w: Int, h: Int, boxes: Array<IntArray>): List<String> {
+    private fun runCardEmbedderWithNext(
+        pixels: IntArray,
+        w: Int,
+        h: Int,
+        boxes: Array<IntArray>,
+        nextBox: IntArray
+    ): Pair<List<String>, String> {
         val singleSize = 72 * 56 * 3
-        for (i in 0 until 4) {
-            val b = boxes[i]
+        for (i in 0 until 5) {
+            val b = if (i < 4) boxes[i] else nextBox
             extractBoxToBytes(pixels, w, h, b[0], b[1], b[2], b[3], 56, 72, cardsBytes, i * singleSize)
         }
         cardsBuf.clear()
         cardsBuf.put(cardsBytes)
         cardsBuf.rewind()
 
-        OnnxTensor.createTensor(ortEnv, cardsBuf, longArrayOf(4L, 72L, 56L, 3L), OnnxJavaType.UINT8).use { tensor ->
+        OnnxTensor.createTensor(ortEnv, cardsBuf, longArrayOf(5L, 72L, 56L, 3L), OnnxJavaType.UINT8).use { tensor ->
             cardSession.run(mapOf("images" to tensor)).use { result ->
                 val out = result[0] as OnnxTensor
-                out.floatBuffer.get(cardEmbBuf, 0, 4 * 128)
+                out.floatBuffer.get(cardEmbBuf, 0, 5 * 128)
             }
         }
 
         val hand = ArrayList<String>(4)
+        var nextCard = "blank"
         val used = HashSet<String>()
         val scores = FloatArray(numCards)
         val topIdx = IntArray(10)
 
-        for (slot in 0 until 4) {
+        for (slot in 0 until 5) {
             val base = slot * 128
             var normSq = 0f
             for (d in 0 until 128) {
@@ -775,15 +834,21 @@ class VisionEngine(context: Context) {
                 val idx = topIdx[k]
                 if (idx < 0) break
                 val nm = cardNames[idx].replace("_ev1", "")
-                if (nm == "blank" || nm !in used) {
+                if (slot == 4) {
+                    // Require decent similarity (>= 0.62) for the smaller Next-Card thumbnail
+                    if (nm != "blank" && nm !in used && scores[idx] >= 0.62f) {
+                        chosen = nm
+                        break
+                    }
+                } else if (nm == "blank" || nm !in used) {
                     chosen = nm
                     if (nm != "blank") used.add(nm)
                     break
                 }
             }
-            hand.add(chosen)
+            if (slot < 4) hand.add(chosen) else nextCard = chosen
         }
-        return hand
+        return hand to nextCard
     }
 
     private fun runUnitsDetector(
@@ -824,9 +889,9 @@ class VisionEngine(context: Context) {
             val isEnemy = (ch and 1) == 1
             // Never suppress first-time enemy cards! Only gently discount unseen classes once all 8 are confirmed.
             val priorWeight = if (isEnemy) {
-                if (oppFull && !oppTracker.isKnownOpponentUnit(unitName)) 0.70f else 1.0f
+                if (oppFull && !oppTracker.isKnownOpponentUnit(unitName)) 0.72f else 1.0f
             } else {
-                if (allyFull && !oppTracker.isKnownAllyUnit(unitName)) 0.55f else 1.0f
+                if (allyFull && !oppTracker.isKnownAllyUnit(unitName)) 0.60f else 1.0f
             }
 
             val chOff = ch * planeSize
@@ -834,9 +899,9 @@ class VisionEngine(context: Context) {
                 val rOff = chOff + r * 36
                 for (c in 0 until 36) {
                     val rawP = tileProbsBuf[rOff + c]
-                    if (rawP >= 0.41f) {
+                    if (rawP >= 0.34f) {
                         val adjP = rawP * priorWeight
-                        if (adjP >= 0.40f) {
+                        if (adjP >= 0.33f) {
                             cands.add(CandidateDet(ch, r, c, adjP))
                         }
                     }

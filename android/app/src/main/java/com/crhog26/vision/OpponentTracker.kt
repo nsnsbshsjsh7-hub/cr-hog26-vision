@@ -156,6 +156,8 @@ class OpponentTracker {
         return recent.any { it in setOf("skeleton_army", "goblin_gang", "barbarians", "minion_horde", "mini_pekka", "pekka") }
     }
 
+    fun seenAllyCards(): List<String> = allyDeckCards.toList()
+
     fun seenOpponentCards(): Set<String> = oppDeckCards
 
     fun opponentTotalPlays(): Int = oppPlayHistory.size

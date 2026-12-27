@@ -89,24 +89,24 @@ jobs:
 
       - name: Rename APK Artifact
         run: |
-          cp android/app/build/outputs/apk/debug/app-debug.apk CRHog26Vision-v4.apk
-          ls -lh CRHog26Vision-v4.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk CRHog26Vision-v5.apk
+          ls -lh CRHog26Vision-v5.apk
 
       - name: Upload APK Workflow Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: CRHog26Vision-v4-APK
-          path: CRHog26Vision-v4.apk
+          name: CRHog26Vision-v5-APK
+          path: CRHog26Vision-v5.apk
 
       - name: Publish GitHub Release with Direct APK Download
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v4.0-apk"
+          TAG="v5.0-apk"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" CRHog26Vision-v4.apk --clobber
+            gh release upload "$TAG" CRHog26Vision-v5.apk --clobber
           else
-            gh release create "$TAG" CRHog26Vision-v4.apk \
-              --title "CR RoyaleGym AI v4.0 — RoyaleImitate Pro Spatial ResNet + RoyaleLearn PPO Self-Play" \
-              --notes "Major v4.0 Upgrade built on the official RoyaleGym ecosystem (RoyaleSim + RoyaleImitate + RoyaleLearn): Spatial ResNet + FactoredPolicyHead trained on 520 Ranked pro IL_Replay matches (320 Hog 2.6 + 200 Meta) followed by RoyaleLearn PPO Self-Play RL anchored via reference_kl, plus critical Xiaomi on-device vision & tap fixes + optional Dbg overlay."
+            gh release create "$TAG" CRHog26Vision-v5.apk \
+              --title "CR FirstLight Hall-of-Fame AI v5.0 — 12.68M Relation Transformer + 512-LSTM + 25-FPS Local Vision" \
+              --notes "Major v5.0 Breakthrough: 3-thread Hybrid Hall-of-Fame AI combining 25-FPS on-device ONNX vision (5 models + Next Card recognition + exact Xiaomi 9:20 bridge calibration) with the official Apache-2.0 FirstLight_CR 12.68M recurrent brain (HOF26 Hog 2.6 Specialist + ProAll 122-card General) via tiny ~550-byte JSON heartbeat (ZERO screenshots uploaded) + seamless ProUtilityBrain offline fallback."
           fi

@@ -33,6 +33,7 @@ data class VisionState(
     val elixir: Int,
     val effectiveElixir: Float,
     val hand: List<String>,
+    val nextCard: String = "blank",
     val ready: List<Boolean>,
     val allies: List<DetectedUnit>,
     val enemies: List<DetectedUnit>,
@@ -103,14 +104,13 @@ object GameConstants {
 
     /**
      * Pixel-accurate tile (tx in 0..17, ty in 0..31) -> screen percentage (0..100).
-     * Calibrated directly against real 9:20 (900x2000 Xiaomi) and 9:16 (368x652 CRBAB) battle frames:
-     *  - 9:20 playable 18x32 checkerboard: x = 2.8%..97.2%, y = 11.6%..71.8%
-     *  - 9:16 playable 18x32 checkerboard: x = 9.1%..90.5%, y = 12.18%..77.75%
+     * Calibrated directly against real 9:20 (900x2000 Xiaomi: measured bridge center y=43.1%,
+     * bridge bottom y=45.35%, wood arena x=2.0%..96.0%, y=12.4%..73.6%) and 9:16 (368x652 CRBAB).
      */
     fun tileToScreenPct(tx: Float, ty: Float, tall: Boolean): Pair<Float, Float> {
         return if (tall) {
-            val px = (2.8f + (tx + 0.5f) / 18.0f * 94.4f).coerceIn(4f, 96f)
-            val py = (71.8f - (ty + 0.5f) / 32.0f * 60.2f).coerceIn(13f, 71f)
+            val px = (2.0f + (tx + 0.5f) / 18.0f * 94.0f).coerceIn(4f, 96f)
+            val py = (73.6f - (ty + 0.5f) / 32.0f * 61.2f).coerceIn(13f, 73.2f)
             (px * 10f).roundToInt() / 10f to (py * 10f).roundToInt() / 10f
         } else {
             val px = (9.1f + (tx + 0.5f) / 18.0f * 81.4f).coerceIn(10f, 90f)
@@ -121,8 +121,8 @@ object GameConstants {
 
     fun screenPctToTile(px: Float, py: Float, tall: Boolean): Pair<Float, Float> {
         return if (tall) {
-            val tx = ((px - 2.8f) / 94.4f * 18.0f - 0.5f).coerceIn(0f, 17.9f)
-            val ty = ((71.8f - py) / 60.2f * 32.0f - 0.5f).coerceIn(0f, 31.5f)
+            val tx = ((px - 2.0f) / 94.0f * 18.0f - 0.5f).coerceIn(0f, 17.9f)
+            val ty = ((73.6f - py) / 61.2f * 32.0f - 0.5f).coerceIn(0f, 31.5f)
             tx to ty
         } else {
             val tx = ((px - 9.1f) / 81.4f * 18.0f - 0.5f).coerceIn(0f, 17.9f)

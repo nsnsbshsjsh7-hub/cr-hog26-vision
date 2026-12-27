@@ -142,8 +142,8 @@ class UnitTracker {
         val out = ArrayList<TrackedUnit>(tracks.size)
         for (t in tracks) {
             // Instant 1-frame confirmation for threats on OUR half (zero reaction lag!)
-            val immediateThreat = isEnemySide && t.y <= 16.5f && t.maxConf >= 0.44f
-            if (t.seenFrames >= 2 || t.maxConf >= 0.54f || immediateThreat) {
+            val immediateThreat = isEnemySide && t.y <= 16.5f && t.maxConf >= 0.36f
+            if (t.seenFrames >= 2 || t.maxConf >= 0.46f || immediateThreat) {
                 val age = (nowSec - t.lastSeenSec).toFloat().coerceAtLeast(0f)
                 out.add(
                     TrackedUnit(
