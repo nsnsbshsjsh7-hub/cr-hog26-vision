@@ -1,10 +1,11 @@
 package com.crhog26.vision
 
 /**
- * Multi-frame unit tracker that:
- *  1) Filters single-frame low-confidence hallucinations (requires >= 2 frames OR conf >= 0.56).
- *  2) Estimates smooth (vx, vy) velocity in tiles/sec for 1.0s deploy-delay & 1.3s Fireball lead prediction.
- *  3) Coasts briefly (0.35s) across single-frame occlusions (spell flashes / spawn smoke).
+ * Low-latency multi-frame unit tracker:
+ *  - ZERO 2-frame delay on emergencies: enemies on OUR side (y <= 16.5) with conf >= 0.44 confirm IMMEDIATELY!
+ *  - Filters single-frame background flickers on the far side (y > 16.5 requires 2 frames OR conf >= 0.55).
+ *  - Smooth EMA (vx, vy) velocity in tiles/sec for deploy-delay & spell lead prediction.
+ *  - Short 0.30s coasting across spell-flash occlusions.
  */
 class UnitTracker {
 
@@ -18,7 +19,9 @@ class UnitTracker {
         var conf: Float,
         var maxConf: Float,
         var seenFrames: Int,
-        var lastSeenSec: Double
+        val bornSec: Double,
+        var lastSeenSec: Double,
+        var isNewThisTick: Boolean
     )
 
     private var nextId = 1
@@ -36,16 +39,19 @@ class UnitTracker {
         enemies: List<DetectedUnit>,
         nowSec: Double
     ): Pair<List<TrackedUnit>, List<TrackedUnit>> {
-        val trackedAllies = updateSide(allyTracks, allies, nowSec)
-        val trackedEnemies = updateSide(enemyTracks, enemies, nowSec)
+        val trackedAllies = updateSide(allyTracks, allies, nowSec, isEnemySide = false)
+        val trackedEnemies = updateSide(enemyTracks, enemies, nowSec, isEnemySide = true)
         return trackedAllies to trackedEnemies
     }
 
     private fun updateSide(
         tracks: ArrayList<Track>,
         dets: List<DetectedUnit>,
-        nowSec: Double
+        nowSec: Double,
+        isEnemySide: Boolean
     ): List<TrackedUnit> {
+        for (t in tracks) t.isNewThisTick = false
+
         val matchedTrack = BooleanArray(tracks.size)
         val matchedDet = BooleanArray(dets.size)
 
@@ -58,11 +64,9 @@ class UnitTracker {
                 if (matchedTrack[ti]) continue
                 val t = tracks[ti]
                 if (t.unit != d.unit) continue
-                val dt = (nowSec - t.lastSeenSec).toFloat().coerceIn(0f, 0.7f)
-                val px = t.x + t.vx * dt
-                val py = t.y + t.vy * dt
-                val dx = d.x - px
-                val dy = d.y - py
+                val dt = (nowSec - t.lastSeenSec).toFloat().coerceIn(0f, 0.6f)
+                val dx = d.x - (t.x + t.vx * dt)
+                val dy = d.y - (t.y + t.vy * dt)
                 val d2 = dx * dx + dy * dy
                 if (d2 < bestD2) {
                     bestD2 = d2
@@ -76,7 +80,7 @@ class UnitTracker {
             }
         }
 
-        // Pass 2: Match nearby class flickers within 1.4 tiles (keep higher-confidence class name)
+        // Pass 2: Match nearby class flicker within 1.4 tiles (prefer higher confidence class)
         for (di in dets.indices) {
             if (matchedDet[di]) continue
             val d = dets[di]
@@ -95,17 +99,20 @@ class UnitTracker {
             }
             if (bestTi >= 0) {
                 val t = tracks[bestTi]
-                if (d.conf > t.conf + 0.08f) t.unit = d.unit
+                if (d.conf > t.conf + 0.07f) t.unit = d.unit
                 applyMatch(t, d, nowSec)
                 matchedTrack[bestTi] = true
                 matchedDet[di] = true
             }
         }
 
-        // Spawn new tracks for unmatched detections
+        // Spawn new tracks
         for (di in dets.indices) {
             if (matchedDet[di]) continue
             val d = dets[di]
+            // Initial expected velocity direction (enemies walk down -y, allies walk up +y)
+            val spec = CardDb.get(d.unit)
+            val initVy = if (spec.isBuilding) 0f else (if (isEnemySide) -spec.speed else spec.speed)
             tracks.add(
                 Track(
                     id = nextId++,
@@ -113,27 +120,30 @@ class UnitTracker {
                     x = d.x,
                     y = d.y,
                     vx = 0f,
-                    vy = 0f,
+                    vy = initVy,
                     conf = d.conf,
                     maxConf = d.conf,
                     seenFrames = 1,
-                    lastSeenSec = nowSec
+                    bornSec = nowSec,
+                    lastSeenSec = nowSec,
+                    isNewThisTick = true
                 )
             )
         }
 
-        // Prune stale tracks (> 0.38s unseen)
+        // Prune stale tracks (> 0.30s unseen)
         val iter = tracks.iterator()
         while (iter.hasNext()) {
-            if (nowSec - iter.next().lastSeenSec > 0.38) {
+            if (nowSec - iter.next().lastSeenSec > 0.30) {
                 iter.remove()
             }
         }
 
-        // Emit confirmed units (2+ frames OR high single-frame confidence >= 0.56)
         val out = ArrayList<TrackedUnit>(tracks.size)
         for (t in tracks) {
-            if (t.seenFrames >= 2 || t.maxConf >= 0.56f) {
+            // Instant 1-frame confirmation for threats on OUR half (zero reaction lag!)
+            val immediateThreat = isEnemySide && t.y <= 16.5f && t.maxConf >= 0.44f
+            if (t.seenFrames >= 2 || t.maxConf >= 0.54f || immediateThreat) {
                 val age = (nowSec - t.lastSeenSec).toFloat().coerceAtLeast(0f)
                 out.add(
                     TrackedUnit(
@@ -144,7 +154,9 @@ class UnitTracker {
                         vx = t.vx,
                         vy = t.vy,
                         conf = t.conf,
-                        seenFrames = t.seenFrames
+                        seenFrames = t.seenFrames,
+                        bornSec = t.bornSec,
+                        isNewSpawn = t.isNewThisTick
                     )
                 )
             }
@@ -154,10 +166,10 @@ class UnitTracker {
 
     private fun applyMatch(t: Track, d: DetectedUnit, nowSec: Double) {
         val dt = (nowSec - t.lastSeenSec).toFloat()
-        if (dt in 0.04f..0.75f) {
+        if (dt in 0.03f..0.65f) {
             val instVx = ((d.x - t.x) / dt).coerceIn(-4.5f, 4.5f)
             val instVy = ((d.y - t.y) / dt).coerceIn(-4.5f, 4.5f)
-            val alpha = 0.45f
+            val alpha = 0.50f
             t.vx = t.vx * (1f - alpha) + instVx * alpha
             t.vy = t.vy * (1f - alpha) + instVy * alpha
         }

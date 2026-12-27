@@ -36,7 +36,6 @@ import android.widget.TextView
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -47,14 +46,14 @@ import kotlinx.coroutines.launch
 import java.util.concurrent.Executors
 import kotlin.math.abs
 import kotlin.math.max
-import kotlin.math.min
 import kotlin.random.Random
 
 /**
- * Foreground MediaProjection service running:
- *  - Screen capture via VirtualDisplay + ImageReader (rowStride-safe, Android 14+ compliant)
- *  - On-device 5-model ONNX VisionEngine -> Multi-frame UnitTracker -> Pro Hog26Brain
- *  - Compact draggable top-bar floating HUD (positioned in top 5% strip so it never blocks arena!)
+ * Foreground MediaProjection service v2.0:
+ *  - High-speed XNNPACK ONNX VisionEngine -> 1-frame UnitTracker -> OpponentTracker -> ProUtilityBrain
+ *  - 3-frame battle-exit debounce (spell flashes never reset match memory!)
+ *  - Optimistic elixir debit & snappy 162ms tap deployment
+ *  - Compact draggable top-bar floating HUD showing XNNPACK status, latency ms, hand, enemies & tower HP
  */
 class BotService : Service() {
 
@@ -85,7 +84,8 @@ class BotService : Service() {
     private var loopJob: Job? = null
 
     private val tracker = UnitTracker()
-    private val brain = Hog26Brain()
+    private val oppTracker = OpponentTracker()
+    private val brain = ProUtilityBrain()
 
     private var realW = 900
     private var realH = 2000
@@ -97,7 +97,6 @@ class BotService : Service() {
     private var framePixels: IntArray = IntArray(0)
     private var hasFrame = false
 
-    // Floating HUD views & toggle states
     private var hudView: View? = null
     private var tvStatus: TextView? = null
     private var tvTelemetry: TextView? = null
@@ -132,7 +131,7 @@ class BotService : Service() {
             return START_NOT_STICKY
         }
 
-        // CRITICAL Android 14+ (API 34): startForeground MUST run BEFORE getMediaProjection!
+        // Android 14+ (API 34): startForeground MUST run before getMediaProjection!
         startForegroundCompat()
 
         val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
@@ -166,10 +165,10 @@ class BotService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val ch = NotificationChannel(
                 NOTIF_CHANNEL_ID,
-                "CR Hog 2.6 Vision Engine",
+                "CR Pro Vision Engine v2",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "On-device ONNX Computer Vision engine for Clash Royale"
+                description = "On-device XNNPACK ONNX Computer Vision engine for Clash Royale"
             }
             val nm = getSystemService(NotificationManager::class.java)
             nm.createNotificationChannel(ch)
@@ -190,8 +189,8 @@ class BotService : Service() {
 
         val notif: Notification = NotificationCompat.Builder(this, NOTIF_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_fg)
-            .setContentTitle("CR Hog 2.6 Vision (Offline ONNX)")
-            .setContentText("الرؤية الحاسوبية جاهزة فوق كلاش رويال")
+            .setContentTitle("CR Pro Vision v2 (XNNPACK ONNX)")
+            .setContentText("محرك الرؤية والاحتراف جاهز فوق كلاش رويال")
             .setOngoing(true)
             .setContentIntent(openIntent)
             .addAction(0, "إيقاف", stopIntent)
@@ -224,8 +223,6 @@ class BotService : Service() {
             realW = realH
             realH = t
         }
-        // Half resolution preserves exact aspect ratio (e.g. 450x1000 on 900x2000 Xiaomi)
-        // and runs 4x faster while still sharper than ONNX 352x480 input.
         capW = max(360, (realW / 2) and -2)
         capH = max(640, (realH / 2) and -2)
         framePixels = IntArray(capW * capH)
@@ -243,14 +240,14 @@ class BotService : Service() {
             val mp = mpm.getMediaProjection(resultCode, data) ?: return false
             mediaProjection = mp
 
-            // CRITICAL Android 14+ (API 34): registerCallback MUST be called BEFORE createVirtualDisplay!
+            // Android 14+ (API 34): registerCallback MUST be called BEFORE createVirtualDisplay!
             mp.registerCallback(projectionCallback, handler)
 
             val reader = ImageReader.newInstance(capW, capH, PixelFormat.RGBA_8888, 2)
             imageReader = reader
 
             virtualDisplay = mp.createVirtualDisplay(
-                "CRHog26Vision",
+                "CRProVisionV2",
                 capW,
                 capH,
                 densityDpi,
@@ -269,39 +266,39 @@ class BotService : Service() {
     private fun startVisionLoop() {
         loopJob?.cancel()
         loopJob = serviceScope.launch {
-            updateHud("تحميل 5 نماذج ONNX...", "يعمل محلياً بدون إنترنت")
+            updateHud("تحميل ONNX + XNNPACK...", "تجهيز 5 نماذج + قاعدة 122 بطاقة")
             try {
                 if (visionEngine == null) {
                     visionEngine = VisionEngine(applicationContext)
                 }
                 modelsReady = true
-                updateHud("ONNX جاهز ✓ اضغط Start", "افتح كلاش رويال واضغط Start")
+                val ep = if (visionEngine?.xnnpackActive == true) "XNNPACK ⚡" else "CPU"
+                updateHud("v2 Pro جاهز ($ep) ✓", "افتح كلاش رويال واضغط Start")
             } catch (e: Throwable) {
                 updateHud("خطأ تحميل ONNX", e.message?.take(40) ?: "Error")
                 return@launch
             }
 
-            var nonBattleCount = 0
+            var nonBattleStreak = 0
             var lastStaticReprocessMs = 0L
 
             while (isActive) {
                 if (!botActive) {
-                    delay(200L)
+                    delay(180L)
                     continue
                 }
 
                 if (!BotAccessibilityService.isConnected()) {
                     updateHud("تسهيل الاستخدام مطفأ!", "فعّل CR Hog 2.6 من الإعدادات")
-                    delay(900L)
+                    delay(800L)
                     continue
                 }
 
                 val gotNew = grabLatestFrame()
                 val nowMs = SystemClock.elapsedRealtime()
                 if (!gotNew) {
-                    // Static screen (e.g. lobby): re-evaluate only every 500ms if we already have a frame
-                    if (!hasFrame || (nowMs - lastStaticReprocessMs) < 500L) {
-                        delay(60L)
+                    if (!hasFrame || (nowMs - lastStaticReprocessMs) < 400L) {
+                        delay(35L)
                         continue
                     }
                 }
@@ -309,66 +306,85 @@ class BotService : Service() {
 
                 val ve = visionEngine ?: break
                 val st = try {
-                    ve.parse(framePixels, capW, capH)
+                    ve.parse(framePixels, capW, capH, oppTracker)
                 } catch (e: Throwable) {
                     updateHud("Vision Err", e.message?.take(36) ?: "parse failed")
-                    delay(400L)
+                    delay(300L)
                     continue
                 }
 
                 val nowSec = nowMs / 1000.0
                 if (st.inBattle) {
-                    nonBattleCount = 0
+                    nonBattleStreak = 0
                     val (allies, enemies) = tracker.update(st.allies, st.enemies, nowSec)
-                    val act = brain.decide(st, allies, enemies, nowSec)
+                    oppTracker.update(enemies, nowSec)
+                    val act = brain.decide(st, allies, enemies, oppTracker, nowSec)
 
                     val handStr = st.hand.joinToString(",") { GameConstants.shortCardName(it) }
+                    val epTag = if (st.xnnpackActive) "X" else "C"
                     val topEn = enemies.minByOrNull { it.y }
                     val enStr = if (topEn != null) {
-                        "${GameConstants.shortCardName(topEn.unit)}(${"%.1f".format(topEn.x)},${"%.1f".format(topEn.y)})"
+                        "${GameConstants.shortCardName(topEn.unit)}(${"%.0f".format(topEn.x)},${"%.0f".format(topEn.y)})"
                     } else {
                         "0"
                     }
                     updateHud(
-                        "E:${st.elixir} | ${act.reason} (${st.inferenceMs}ms)",
-                        "[$handStr] En:${enemies.size}:$enStr"
+                        "E:${st.elixir} $epTag | ${act.reason} (${st.inferenceMs}ms)",
+                        "[$handStr] En:${enemies.size}:$enStr HP:${st.enemyHp[0]}/${st.enemyHp[1]}"
                     )
 
                     if (act.action == "play" && act.slot in 0..3) {
                         val (cxPct, cyPct) = GameConstants.cardSlotCenterPct(act.slot, st.tall)
-                        val cardX = (realW * cxPct / 100f + Random.nextInt(-6, 7)).coerceIn(10f, realW - 10f)
-                        val cardY = (realH * cyPct / 100f + Random.nextInt(-6, 7)).coerceIn(10f, realH - 10f)
-                        val minYPct = if (act.isSpell) 18f else 44.5f
-                        val clampedYPct = act.yPct.coerceIn(minYPct, 76f)
-                        val targetX = (realW * act.xPct / 100f + Random.nextInt(-5, 6))
-                            .coerceIn(realW * 0.08f, realW * 0.92f)
-                        val targetY = (realH * clampedYPct / 100f + Random.nextInt(-5, 6))
-                            .coerceIn(realH * (minYPct / 100f), realH * 0.76f)
+                        val cardX = (realW * cxPct / 100f + Random.nextInt(-5, 6)).coerceIn(10f, realW - 10f)
+                        val cardY = (realH * cyPct / 100f + Random.nextInt(-5, 6)).coerceIn(10f, realH - 10f)
+
+                        // Exact calibrated playable Y clamp (9:20 bridge = 43.2%, pocket = 34.5%, spells = 13%)
+                        val targetLane = if (act.xPct < 50f) 0 else 1
+                        val pocketOpen = st.enemyHp[targetLane] == 0
+                        val minYPct = when {
+                            act.isSpell || act.isDeployAnywhere -> 13.0f
+                            pocketOpen -> if (st.tall) 34.0f else 36.0f
+                            else -> if (st.tall) 43.2f else 45.5f
+                        }
+                        val maxYPct = if (st.tall) 71.0f else 76.0f
+                        val clampedYPct = act.yPct.coerceIn(minYPct, maxYPct)
+
+                        val targetX = (realW * act.xPct / 100f + Random.nextInt(-4, 5))
+                            .coerceIn(realW * 0.04f, realW * 0.96f)
+                        val targetY = (realH * clampedYPct / 100f + Random.nextInt(-4, 5))
+                            .coerceIn(realH * (minYPct / 100f), realH * (maxYPct / 100f))
 
                         BotAccessibilityService.instance?.tapCardAndDeploy(cardX, cardY, targetX, targetY)
-                        ve.invalidateHand()
-                        delay(160L)
+                        ve.noteCardPlayed(act.slot, CardDb.cost(act.card))
+                        delay(if (act.fastFollowup) 60L else 90L)
                     } else {
-                        delay(40L)
+                        // Zero-lag reflex cadence when enemy is on our half!
+                        val hasCloseThreat = enemies.any { it.y <= 16.5f }
+                        delay(if (hasCloseThreat) 12L else 35L)
                     }
                 } else {
-                    tracker.reset()
-                    brain.reset()
-                    nonBattleCount++
-                    if (autoLobby && nonBattleCount >= 3) {
+                    nonBattleStreak++
+                    // 3-frame debounce prevents mid-battle spell flashes from resetting memory!
+                    if (nonBattleStreak >= 3) {
+                        tracker.reset()
+                        oppTracker.reset()
+                        brain.reset()
+                        ve.resetBattleState()
+                    }
+                    if (autoLobby && nonBattleStreak >= 4) {
                         val btn = ve.findLobbyButton(framePixels, capW, capH)
                         if (btn != null) {
                             val tx = (realW * btn.xPct / 100f).coerceIn(20f, realW - 20f)
                             val ty = (realH * btn.yPct / 100f).coerceIn(20f, realH - 20f)
                             updateHud("Auto: ${btn.label} (${st.inferenceMs}ms)", "نقر تلقائي للبدء...")
-                            BotAccessibilityService.instance?.tap(tx, ty, 70L)
-                            nonBattleCount = 0
-                            delay(2200L)
+                            BotAccessibilityService.instance?.tap(tx, ty, 60L)
+                            nonBattleStreak = 0
+                            delay(2000L)
                             continue
                         }
                     }
-                    updateHud("Lobby ($nonBattleCount) | ${st.inferenceMs}ms", "في انتظار المعركة...")
-                    delay(350L)
+                    updateHud("Lobby ($nonBattleStreak) | ${st.inferenceMs}ms", "في انتظار المعركة...")
+                    delay(300L)
                 }
             }
         }
@@ -418,20 +434,20 @@ class BotService : Service() {
             val root = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setBackgroundResource(R.drawable.hud_bg)
-                setPadding(8.dpPx(), 5.dpPx(), 8.dpPx(), 5.dpPx())
+                setPadding(8.dpPx(), 4.dpPx(), 8.dpPx(), 4.dpPx())
             }
 
             val statusTv = TextView(this).apply {
-                text = "CR Hog 2.6 ONNX..."
+                text = "CR Pro v2 XNNPACK..."
                 setTextColor(Color.WHITE)
-                textSize = 11f
+                textSize = 10.5f
                 typeface = Typeface.DEFAULT_BOLD
                 maxLines = 1
             }
             val teleTv = TextView(this).apply {
-                text = "Offline ARM64 Engine"
+                text = "122-Card Utility AI"
                 setTextColor(Color.parseColor("#93C5FD"))
-                textSize = 9.5f
+                textSize = 9.0f
                 maxLines = 1
             }
 
@@ -450,7 +466,7 @@ class BotService : Service() {
                 minimumHeight = 0
                 minWidth = 0
                 minimumWidth = 0
-                layoutParams = LinearLayout.LayoutParams(widthDp.dpPx(), 26.dpPx()).apply {
+                layoutParams = LinearLayout.LayoutParams(widthDp.dpPx(), 25.dpPx()).apply {
                     marginEnd = 5.dpPx()
                 }
             }
@@ -458,7 +474,7 @@ class BotService : Service() {
             val startBtn = makeBtn("Start", "#16A34A", 56).apply {
                 setOnClickListener {
                     if (!modelsReady) {
-                        updateHud("انتظر ثانية...", "جاري تجهيز نماذج ONNX")
+                        updateHud("انتظر ثانية...", "جاري تجهيز XNNPACK ONNX")
                         return@setOnClickListener
                     }
                     botActive = !botActive
@@ -466,10 +482,11 @@ class BotService : Service() {
                     setBackgroundColor(Color.parseColor(if (botActive) "#DC2626" else "#16A34A"))
                     if (!botActive) {
                         tracker.reset()
+                        oppTracker.reset()
                         brain.reset()
                         updateHud("متوقف مؤقتاً", "اضغط Start للاستئناف")
                     } else {
-                        updateHud("ONNX يعمل الآن ⚡", "مراقبة الساحة...")
+                        updateHud("v2 Pro يعمل الآن ⚡", "مراقبة الساحة...")
                     }
                 }
             }
@@ -501,7 +518,7 @@ class BotService : Service() {
                 WindowManager.LayoutParams.TYPE_PHONE
             }
 
-            // Positioned at very top-left strip (y = 4dp) so it NEVER covers arena, towers, or hand!
+            // Positioned at very top strip (y = 3dp) so it NEVER blocks arena, towers, or hand!
             val params = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.WRAP_CONTENT,
@@ -512,7 +529,7 @@ class BotService : Service() {
             ).apply {
                 gravity = Gravity.TOP or Gravity.START
                 x = 8.dpPx()
-                y = 4.dpPx()
+                y = 3.dpPx()
             }
 
             var initX = 0

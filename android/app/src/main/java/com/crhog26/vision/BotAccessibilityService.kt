@@ -7,8 +7,8 @@ import android.view.accessibility.AccessibilityEvent
 import kotlinx.coroutines.delay
 
 /**
- * AccessibilityService that dispatches clean tap gestures (card select -> arena deploy)
- * on behalf of [BotService]. Uses tap-then-tap (not drag) for maximum Clash Royale accuracy.
+ * High-speed AccessibilityService dispatching crisp tap-then-tap card deployments
+ * (42ms card press + 78ms settle + 42ms arena press = 162ms total, 2x faster than v1.0).
  */
 class BotAccessibilityService : AccessibilityService() {
 
@@ -26,7 +26,7 @@ class BotAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Vision is handled entirely by on-device ONNX Runtime; no window scraping needed.
+        // Vision is handled entirely by on-device ONNX Runtime.
     }
 
     override fun onInterrupt() {
@@ -38,7 +38,7 @@ class BotAccessibilityService : AccessibilityService() {
         super.onDestroy()
     }
 
-    fun tap(x: Float, y: Float, durationMs: Long = 65L): Boolean {
+    fun tap(x: Float, y: Float, durationMs: Long = 42L): Boolean {
         return try {
             val path = Path().apply {
                 moveTo(x, y)
@@ -52,19 +52,15 @@ class BotAccessibilityService : AccessibilityService() {
         }
     }
 
-    /**
-     * Taps the card slot, waits 185ms for Clash Royale to highlight the card,
-     * then taps the arena target tile.
-     */
     suspend fun tapCardAndDeploy(
         cardX: Float,
         cardY: Float,
         targetX: Float,
         targetY: Float
     ): Boolean {
-        val ok1 = tap(cardX, cardY, 65L)
+        val ok1 = tap(cardX, cardY, 42L)
         if (!ok1) return false
-        delay(185L)
-        return tap(targetX, targetY, 65L)
+        delay(120L) // 42ms gesture finish + 78ms UI card-select settle
+        return tap(targetX, targetY, 42L)
     }
 }

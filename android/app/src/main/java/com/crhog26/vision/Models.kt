@@ -17,25 +17,30 @@ data class TrackedUnit(
     val vx: Float,
     val vy: Float,
     val conf: Float,
-    val seenFrames: Int
+    val seenFrames: Int,
+    val bornSec: Double,
+    val isNewSpawn: Boolean
 ) {
-    /** Predicts tile X after [dtSec] (e.g., 1.0s deploy delay or 1.3s Fireball travel). */
-    fun predX(dtSec: Float = 1.0f): Float = (x + vx * dtSec).coerceIn(0.5f, 17.5f)
+    /** Predicts tile X after [dtSec] (clamped to arena bounds). */
+    fun predX(dtSec: Float = 0.85f): Float = (x + vx * dtSec).coerceIn(0.5f, 17.5f)
 
     /** Predicts tile Y after [dtSec] (clamped to arena bounds). */
-    fun predY(dtSec: Float = 1.0f): Float = (y + vy * dtSec).coerceIn(2.0f, 30.0f)
+    fun predY(dtSec: Float = 0.85f): Float = (y + vy * dtSec).coerceIn(1.5f, 30.5f)
 }
 
 data class VisionState(
     val inBattle: Boolean,
     val elixir: Int,
+    val effectiveElixir: Float,
     val hand: List<String>,
     val ready: List<Boolean>,
     val allies: List<DetectedUnit>,
     val enemies: List<DetectedUnit>,
-    val enemyHp: IntArray,
+    val enemyHp: IntArray, // [left, right], 0 = destroyed
+    val allyHp: IntArray,  // [left, right], 0 = destroyed
     val tall: Boolean,
-    val inferenceMs: Long
+    val inferenceMs: Long,
+    val xnnpackActive: Boolean
 )
 
 data class BrainAction(
@@ -44,8 +49,11 @@ data class BrainAction(
     val xPct: Float = 50f,
     val yPct: Float = 50f,
     val isSpell: Boolean = false,
+    val isDeployAnywhere: Boolean = false,
     val reason: String = "",
-    val card: String = ""
+    val card: String = "",
+    val score: Float = 0f,
+    val fastFollowup: Boolean = false
 )
 
 data class LobbyTarget(
@@ -83,89 +91,32 @@ object GameConstants {
         "phoenix_large", "phoenix_small", "spirit_empress_mounted"
     )
 
-    val BUILDING_TARGETERS: Set<String> = setOf(
-        "hog_rider", "giant", "royal_giant", "golem", "golemite", "balloon", "lava_hound",
-        "electro_giant", "battle_ram", "ram_rider", "royal_hog", "wall_breaker", "goblin_giant",
-        "elixir_golem_large", "elixir_golem_medium", "elixir_golem_small", "rune_giant",
-        "skeleton_barrel", "hog"
-    )
+    val NON_COLLIDING_UNITS: Set<String> = setOf("bomb", "phoenix_egg", "giant_snowball")
 
-    val HEAVY_MELEE: Set<String> = setOf(
-        "pekka", "mega_knight", "minipekka", "valkyrie", "prince", "dark_prince", "bandit",
-        "lumberjack", "elite_barbarian", "knight", "giant_skeleton", "golden_knight", "monk",
-        "boss_bandit", "brawler", "royal_ghost", "skeleton_king", "mighty_miner",
-        "berserker", "battle_healer"
-    )
+    // Exact standing tower boxes in (tx, ty) coordinates matching Pbatch/ClashRoyaleBuildABot
+    val ENEMY_LEFT_TOWER = RectFBox(2f, 4.9f, 24f, 26.9f)
+    val ENEMY_RIGHT_TOWER = RectFBox(13f, 15.9f, 24f, 26.9f)
+    val ALLY_LEFT_TOWER = RectFBox(2f, 4.9f, 5f, 7.9f)
+    val ALLY_RIGHT_TOWER = RectFBox(13f, 15.9f, 5f, 7.9f)
+    val ENEMY_KING_TOWER = RectFBox(7f, 10.9f, 27f, 30.9f)
+    val ALLY_KING_TOWER = RectFBox(7f, 10.9f, 1f, 4.9f)
 
-    val SWARM_UNITS: Set<String> = setOf(
-        "skeleton", "goblin", "spear_goblin", "bat", "minion", "princess", "dart_goblin",
-        "wall_breaker", "guard", "rascal_girl", "fire_spirit", "ice_spirit",
-        "electro_spirit", "heal_spirit", "firecracker"
-    )
-
-    val FIREBALL_VALUE: Set<String> = setOf(
-        "musketeer", "wizard", "witch", "magic_archer", "flying_machine", "barbarian",
-        "royal_hog", "mother_witch", "electro_wizard", "ice_wizard", "hunter", "zappy",
-        "elixir_collector", "furnace", "goblin_hut", "barbarian_hut", "night_witch",
-        "archer_queen", "little_prince", "executioner", "sparky"
-    )
-
-    val HEAVY_BACK_TANKS: Set<String> = setOf(
-        "golem", "pekka", "lava_hound", "mega_knight", "electro_giant", "giant",
-        "giant_skeleton", "sparky", "elixir_collector", "goblin_giant"
-    )
-
-    val BUILDINGS: Set<String> = setOf(
-        "cannon", "tesla", "bomb_tower", "inferno_tower", "tombstone",
-        "goblin_cage", "mortar", "x_bow"
-    )
-
-    val SMALL_SPELLS: Set<String> = setOf(
-        "the_log", "arrows", "zap", "giant_snowball", "barbarian_barrel", "tornado", "earthquake"
-    )
-
-    val HEAVY_SPELLS: Set<String> = setOf(
-        "fireball", "poison", "lightning", "rocket"
-    )
-
-    val TOWER_BOXES: List<RectFBox> = listOf(
-        RectFBox(2f, 4f, 24f, 26f),
-        RectFBox(13f, 15f, 24f, 26f),
-        RectFBox(2f, 4f, 5f, 7f),
-        RectFBox(13f, 15f, 5f, 7f),
-        RectFBox(7f, 10f, 27f, 30f),
-        RectFBox(7f, 10f, 1f, 4f)
-    )
-
-    val CARD_COST: Map<String, Int> = mapOf(
-        "skeletons" to 1, "ice_spirit" to 1, "fire_spirit" to 1, "electro_spirit" to 1, "heal_spirit" to 1,
-        "ice_golem" to 2, "the_log" to 2, "zap" to 2, "giant_snowball" to 2, "barbarian_barrel" to 2,
-        "bats" to 2, "goblins" to 2, "spear_goblins" to 2, "wall_breakers" to 2, "bomber" to 2,
-        "cannon" to 3, "knight" to 3, "archers" to 3, "minions" to 3, "arrows" to 3, "tornado" to 3,
-        "skeleton_army" to 3, "goblin_gang" to 3, "goblin_barrel" to 3, "princess" to 3, "dart_goblin" to 3,
-        "guards" to 3, "tombstone" to 3, "firecracker" to 3, "bandit" to 3, "royal_ghost" to 3, "miner" to 3,
-        "mega_minion" to 3, "ice_wizard" to 3, "earthquake" to 3, "fisherman" to 3, "elixir_golem" to 3,
-        "hog_rider" to 4, "musketeer" to 4, "fireball" to 4, "valkyrie" to 4, "minipekka" to 4, "tesla" to 4,
-        "baby_dragon" to 4, "bomb_tower" to 4, "mortar" to 4, "battle_ram" to 4, "dark_prince" to 4,
-        "lumberjack" to 4, "magic_archer" to 4, "flying_machine" to 4, "hunter" to 4, "electro_wizard" to 4,
-        "inferno_dragon" to 4, "night_witch" to 4, "poison" to 4, "freeze" to 4, "zappies" to 4,
-        "skeleton_dragons" to 4, "mother_witch" to 4, "furnace" to 4, "goblin_cage" to 4, "goblin_drill" to 4,
-        "mighty_miner" to 4, "golden_knight" to 4, "skeleton_king" to 4, "phoenix" to 4,
-        "giant" to 5, "balloon" to 5, "witch" to 5, "wizard" to 5, "prince" to 5, "barbarians" to 5,
-        "minion_horde" to 5, "inferno_tower" to 5, "bowler" to 5, "executioner" to 5, "royal_hogs" to 5,
-        "ram_rider" to 5, "graveyard" to 5, "cannon_cart" to 5, "rascals" to 5, "goblin_hut" to 5,
-        "archer_queen" to 5, "monk" to 5, "electro_dragon" to 5,
-        "royal_giant" to 6, "elite_barbarians" to 6, "sparky" to 6, "giant_skeleton" to 6, "x_bow" to 6,
-        "lightning" to 6, "rocket" to 6, "goblin_giant" to 6, "elixir_collector" to 6,
-        "pekka" to 7, "mega_knight" to 7, "lava_hound" to 7, "royal_recruits" to 7, "electro_giant" to 7,
-        "golem" to 8, "three_musketeers" to 9
-    )
-
+    /**
+     * Pixel-accurate tile (tx in 0..17, ty in 0..31) -> screen percentage (0..100).
+     * Calibrated directly against real 9:20 (900x2000 Xiaomi) and 9:16 (368x652 CRBAB) battle frames:
+     *  - 9:20 playable 18x32 checkerboard: x = 2.8%..97.2%, y = 11.6%..71.8%
+     *  - 9:16 playable 18x32 checkerboard: x = 9.1%..90.5%, y = 12.18%..77.75%
+     */
     fun tileToScreenPct(tx: Float, ty: Float, tall: Boolean): Pair<Float, Float> {
-        val px = (10.0f + (tx + 0.5f) / 18.0f * 80.0f).coerceIn(10f, 90f)
-        val rawY = if (tall) (76.2f - (ty + 0.5f) * 2.11f) else (77.5f - (ty + 0.5f) * 2.05f)
-        val py = rawY.coerceIn(18f, 76f)
-        return px.roundToInt().toFloat() to py.roundToInt().toFloat()
+        return if (tall) {
+            val px = (2.8f + (tx + 0.5f) / 18.0f * 94.4f).coerceIn(4f, 96f)
+            val py = (71.8f - (ty + 0.5f) / 32.0f * 60.2f).coerceIn(13f, 71f)
+            (px * 10f).roundToInt() / 10f to (py * 10f).roundToInt() / 10f
+        } else {
+            val px = (9.1f + (tx + 0.5f) / 18.0f * 81.4f).coerceIn(10f, 90f)
+            val py = (77.75f - (ty + 0.5f) / 32.0f * 65.57f).coerceIn(14f, 76f)
+            (px * 10f).roundToInt() / 10f to (py * 10f).roundToInt() / 10f
+        }
     }
 
     fun cardSlotCenterPct(slot: Int, tall: Boolean): Pair<Float, Float> {
@@ -180,21 +131,42 @@ object GameConstants {
         }
     }
 
-    fun shortCardName(name: String): String = when (name) {
+    fun shortCardName(name: String): String = when (CardDb.normalize(name)) {
         "hog_rider" -> "hog"
         "ice_golem" -> "ig"
         "ice_spirit" -> "isp"
+        "electro_spirit" -> "esp"
+        "fire_spirit" -> "fsp"
         "skeletons" -> "skl"
+        "skeleton_army" -> "ska"
         "musketeer" -> "msk"
         "fireball" -> "fb"
         "the_log" -> "log"
         "cannon" -> "can"
-        "minipekka" -> "mpk"
+        "tesla" -> "tes"
+        "mini_pekka" -> "mpk"
+        "pekka" -> "pek"
         "valkyrie" -> "vlk"
         "balloon" -> "bal"
         "mega_knight" -> "mk"
         "royal_giant" -> "rg"
         "goblin_barrel" -> "gbr"
+        "goblin_gang" -> "gbg"
+        "baby_dragon" -> "bdr"
+        "inferno_tower" -> "inf"
+        "inferno_dragon" -> "idr"
+        "electro_wizard" -> "ewz"
+        "giant" -> "gia"
+        "golem" -> "glm"
+        "knight" -> "knt"
+        "wizard" -> "wiz"
+        "witch" -> "wtc"
+        "arrows" -> "arr"
+        "zap" -> "zap"
+        "poison" -> "psn"
+        "earthquake" -> "eq"
+        "princess" -> "prn"
+        "dart_goblin" -> "drt"
         else -> name.take(4)
     }
 }

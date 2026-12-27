@@ -103,14 +103,14 @@ class MainActivity : AppCompatActivity() {
 
         // Header
         val titleTv = TextView(this).apply {
-            text = "CR Hog 2.6 Vision ⚡"
+            text = "CR Pro Vision v2.0 ⚡"
             setTextColor(Color.parseColor("#F8FAFC"))
             textSize = 24f
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
         }
         val subTv = TextView(this).apply {
-            text = "5 نماذج ذكاء اصطناعي ONNX تعمل 100% محلياً على معالج هاتفك بدون إنترنت (~80ms)"
+            text = "محرك XNNPACK ONNX فائق السرعة + ذكاء 122 بطاقة (تتبع دورة الخصم + سحب 4-3 + معايرة دقيقة لشاومي 9:20)"
             setTextColor(Color.parseColor("#94A3B8"))
             textSize = 13f
             gravity = Gravity.CENTER

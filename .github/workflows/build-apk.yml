@@ -83,24 +83,24 @@ jobs:
 
       - name: Rename APK Artifact
         run: |
-          cp android/app/build/outputs/apk/debug/app-debug.apk CRHog26Vision.apk
-          ls -lh CRHog26Vision.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk CRHog26Vision-v2.apk
+          ls -lh CRHog26Vision-v2.apk
 
       - name: Upload APK Workflow Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: CRHog26Vision-APK
-          path: CRHog26Vision.apk
+          name: CRHog26Vision-v2-APK
+          path: CRHog26Vision-v2.apk
 
       - name: Publish GitHub Release with Direct APK Download
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v1.0-apk"
+          TAG="v2.0-apk"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" CRHog26Vision.apk --clobber
+            gh release upload "$TAG" CRHog26Vision-v2.apk --clobber
           else
-            gh release create "$TAG" CRHog26Vision.apk \
-              --title "CR Hog 2.6 Vision — Offline ONNX APK (v1.0)" \
-              --notes "100% Free Offline Android APK running all 5 MIT PBatch23888/clashroyale ONNX Computer Vision models natively on your phone's ARM64 CPU (~80ms, zero internet latency) + Multi-Frame Velocity UnitTracker + Pro Hog 2.6 Tactical Brain."
+            gh release create "$TAG" CRHog26Vision-v2.apk \
+              --title "CR Pro Vision v2.0 — XNNPACK ONNX + 122-Card Utility AI" \
+              --notes "Major v2.0 Upgrade: XNNPACK ARM64 NEON acceleration, exact 9:20 affine arena & 4-tower HP calibration, Pbatch foot-group NMS + deck priors, 1-frame emergency reactions (162ms tap), ClashAI ThreatValue/Doctrine + OpponentCycle tracker, itzik123 SpellCatchMap + SolvencyGate, and full 122-card Pro Utility Brain."
           fi
