@@ -1,0 +1,5 @@
+models/
+__pycache__/
+*.pyc
+cr_hf.js
+requirements.txt

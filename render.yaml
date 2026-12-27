@@ -1,0 +1,6 @@
+services:
+  - type: web
+    name: cr-hog26-vision
+    runtime: docker
+    plan: free
+    healthCheckPath: /
