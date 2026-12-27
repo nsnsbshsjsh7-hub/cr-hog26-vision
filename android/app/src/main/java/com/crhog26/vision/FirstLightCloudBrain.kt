@@ -45,10 +45,10 @@ object FirstLightCloudBrain {
 
     private val decideClient: OkHttpClient = OkHttpClient.Builder()
         .connectionPool(sharedPool)
-        .connectTimeout(1600, TimeUnit.MILLISECONDS)
-        .readTimeout(1500, TimeUnit.MILLISECONDS)
-        .writeTimeout(1000, TimeUnit.MILLISECONDS)
-        .callTimeout(1800, TimeUnit.MILLISECONDS)
+        .connectTimeout(4000, TimeUnit.MILLISECONDS)
+        .readTimeout(8000, TimeUnit.MILLISECONDS)
+        .writeTimeout(3000, TimeUnit.MILLISECONDS)
+        .callTimeout(9000, TimeUnit.MILLISECONDS)
         .retryOnConnectionFailure(true)
         .build()
 

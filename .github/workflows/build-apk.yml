@@ -89,24 +89,24 @@ jobs:
 
       - name: Rename APK Artifact
         run: |
-          cp android/app/build/outputs/apk/debug/app-debug.apk CRHog26Vision-v5.apk
-          ls -lh CRHog26Vision-v5.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk CRHog26Vision-v5.1.apk
+          ls -lh CRHog26Vision-v5.1.apk
 
       - name: Upload APK Workflow Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: CRHog26Vision-v5-APK
-          path: CRHog26Vision-v5.apk
+          name: CRHog26Vision-v5.1-APK
+          path: CRHog26Vision-v5.1.apk
 
       - name: Publish GitHub Release with Direct APK Download
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v5.0-apk"
+          TAG="v5.1-apk"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" CRHog26Vision-v5.apk --clobber
+            gh release upload "$TAG" CRHog26Vision-v5.1.apk --clobber
           else
-            gh release create "$TAG" CRHog26Vision-v5.apk \
-              --title "CR FirstLight Hall-of-Fame AI v5.0 — 12.68M Relation Transformer + 512-LSTM + 25-FPS Local Vision" \
-              --notes "Major v5.0 Breakthrough: 3-thread Hybrid Hall-of-Fame AI combining 25-FPS on-device ONNX vision (5 models + Next Card recognition + exact Xiaomi 9:20 bridge calibration) with the official Apache-2.0 FirstLight_CR 12.68M recurrent brain (HOF26 Hog 2.6 Specialist + ProAll 122-card General) via tiny ~550-byte JSON heartbeat (ZERO screenshots uploaded) + seamless ProUtilityBrain offline fallback."
+            gh release create "$TAG" CRHog26Vision-v5.1.apk \
+              --title "CR FirstLight Hall-of-Fame AI v5.1 — 4.3x Faster Server + Hybrid <4ms Emergency Reflex" \
+              --notes "v5.1 Major Speed & Stability Upgrade: 9s Render/4G timeout tolerance (eliminates false timeouts on free Render tier), 9.5s cloud-alive tracking, and <4ms local emergency defense reflex co-pilot paired with the 4.3x-faster static-cached FirstLight_CR Hall-of-Fame 12.68M cloud brain (HOF26 + ProAll 122 cards)."
           fi

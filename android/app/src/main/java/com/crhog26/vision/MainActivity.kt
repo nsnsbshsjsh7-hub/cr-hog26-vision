@@ -49,7 +49,7 @@ class MainActivity : AppCompatActivity() {
                 putExtra(BotService.EXTRA_DATA, result.data)
             }
             ContextCompat.startForegroundService(this, svcIntent)
-            Toast.makeText(this, "تم تشغيل FirstLight HOF v5.0! افتح كلاش رويال الآن", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "تم تشغيل FirstLight HOF v5.1! افتح كلاش رويال الآن", Toast.LENGTH_LONG).show()
             refreshStatuses()
             openClashRoyaleIfInstalled()
         } else {
@@ -113,7 +113,7 @@ class MainActivity : AppCompatActivity() {
 
         // Header
         val titleTv = TextView(this).apply {
-            text = "CR FirstLight HOF AI v5.0 👑"
+            text = "CR FirstLight HOF AI v5.1 👑"
             setTextColor(Color.parseColor("#F8FAFC"))
             textSize = 23f
             typeface = Typeface.DEFAULT_BOLD
@@ -259,7 +259,7 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         val lTitle = TextView(this).apply {
-            text = "5) تشغيل محرك FirstLight HOF v5.0"
+            text = "5) تشغيل محرك FirstLight HOF v5.1"
             setTextColor(Color.parseColor("#38BDF8"))
             textSize = 16f
             typeface = Typeface.DEFAULT_BOLD
@@ -284,7 +284,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         btnStartBot = Button(this).apply {
-            text = "تشغيل البوت الآن (FirstLight HOF v5.0 + رؤية 25 FPS) 👑"
+            text = "تشغيل البوت الآن (FirstLight HOF v5.1 + رؤية 25 FPS) 👑"
             setTextColor(Color.WHITE)
             textSize = 14.5f
             typeface = Typeface.DEFAULT_BOLD

@@ -233,7 +233,7 @@ class BotService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val ch = NotificationChannel(
                 NOTIF_CHANNEL_ID,
-                "CR FirstLight HOF AI v5.0",
+                "CR FirstLight HOF AI v5.1",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
                 description = "On-Device 25-FPS Vision + FirstLight_CR Hall-of-Fame 12.68M Neural Brain"
@@ -257,7 +257,7 @@ class BotService : Service() {
 
         val notif: Notification = NotificationCompat.Builder(this, NOTIF_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_fg)
-            .setContentTitle("CR FirstLight HOF AI v5.0 👑")
+            .setContentTitle("CR FirstLight HOF AI v5.1 👑")
             .setContentText("رؤية محلية 25 FPS + عقل FirstLight قاعة المشاهير (12.68M)")
             .setOngoing(true)
             .setContentIntent(openIntent)
@@ -367,7 +367,7 @@ class BotService : Service() {
                     continue
                 }
                 val ageMs = SystemClock.elapsedRealtime() - snap.timestampMs
-                if (ageMs > 1200L) {
+                if (ageMs > 1500L) {
                     delay(80L)
                     continue
                 }
@@ -398,7 +398,7 @@ class BotService : Service() {
                     }
                     // Keep steady ~250ms cadence matching FirstLight_CR's 5-tick training rhythm!
                     val spent = doneMs - tReq
-                    delay((250L - spent).coerceIn(30L, 250L))
+                    delay((250L - spent).coerceIn(20L, 250L))
                 } else {
                     delay(260L)
                 }
@@ -407,13 +407,13 @@ class BotService : Service() {
 
         // Thread 1: Ultra-Fast 25-FPS Local Reflex, Guardrails, & Tap Executor
         reflexJob = serviceScope.launch(reflexDispatcher) {
-            updateHud("تحميل رؤية FirstLight v5...", "5 نماذج ONNX محلية + ربط HOF Brain")
+            updateHud("تحميل رؤية FirstLight v5.1...", "5 نماذج ONNX محلية + ربط HOF Brain")
             try {
                 if (visionEngine == null) visionEngine = VisionEngine(applicationContext)
                 modelsReady = true
                 val ep = if (visionEngine?.xnnpackActive == true) "XNN⚡" else "CPU"
                 val srv = if (FirstLightCloudBrain.isOnline) "HOF✓" else "Wake..."
-                updateHud("v5 FirstLight جاهز ($ep | $srv)", "افتح كلاش رويال واضغط Start")
+                updateHud("v5.1 FirstLight جاهز ($ep | $srv)", "افتح كلاش رويال واضغط Start")
             } catch (e: Throwable) {
                 updateHud("خطأ تحميل الرؤية", e.message?.take(42) ?: "Error")
                 return@launch
@@ -425,6 +425,7 @@ class BotService : Service() {
             var battleSessionId = newSessionId()
             var lastPlaySec = 0.0
             var lastPlayedSlot = -1
+            var lastCloudPlayMs = 0L
 
             while (isActive) {
                 if (!botActive) {
@@ -478,7 +479,7 @@ class BotService : Service() {
                         debugOverlay?.updateScene(allies, enemies, realW, realH, st.tall)
                     }
 
-                    // Publish latest snapshot for Thread 3 (250ms FirstLight_CR heartbeat)
+                    // Publish latest snapshot for Thread 3 (FirstLight_CR cloud brain heartbeat)
                     val tick = ((nowMs - battleStartMs) / 50L).toInt().coerceAtLeast(0)
                     latestBattleSnap.set(BattleSnapshot(battleSessionId, tick, st, allies, enemies, nowMs))
 
@@ -489,10 +490,10 @@ class BotService : Service() {
                     val mode = currentBrainMode()
                     val cloudAlive = (mode != "local") &&
                         FirstLightCloudBrain.isOnline &&
-                        (nowMs - lastCloudReplyMs) <= 2400L
+                        (nowMs - lastCloudReplyMs) <= 9500L
 
                     var chosenAction: BrainAction? = null
-                    var statusPrefix = if (cloudAlive) {
+                    val statusPrefix = if (cloudAlive) {
                         val cd = lastCloudDecision
                         val winPct = (((cd?.winVal ?: 0f) + 1f) * 50f).toInt().coerceIn(1, 99)
                         "${cd?.modelTag ?: "HOF"} W:${winPct}%"
@@ -512,7 +513,7 @@ class BotService : Service() {
                         } else if (mode != "local") {
                             // 2) PRIMARY BRAIN: FirstLight_CR Hall-of-Fame 12.68M Recurrent Neural Policy!
                             val pending = pendingCloudPlay.getAndSet(null)
-                            if (pending != null && (nowMs - pending.createdMs) <= 950L) {
+                            if (pending != null && (nowMs - pending.createdMs) <= 1800L) {
                                 val dec = pending.decision
                                 val liveCard = st.hand.getOrNull(dec.slot) ?: "blank"
                                 val slotLocked = (dec.slot == lastPlayedSlot && dtPlay < 0.80)
@@ -523,6 +524,7 @@ class BotService : Service() {
                                 if (canPay) {
                                     val (px, py) = GameConstants.tileToScreenPct(dec.tx, dec.ty, st.tall)
                                     val pPct = (dec.actProb * 100f).toInt()
+                                    lastCloudPlayMs = nowMs
                                     chosenAction = BrainAction(
                                         action = "play",
                                         slot = dec.slot,
@@ -538,6 +540,16 @@ class BotService : Service() {
                             } else if (!cloudAlive && tactAct.action == "play") {
                                 // Seamless offline / server-waking fallback to local ProUtilityBrain (NEVER stalls!)
                                 chosenAction = tactAct
+                            } else if (
+                                cloudAlive &&
+                                tactAct.action == "play" &&
+                                tactAct.score >= 9.6f &&
+                                enemies.any { it.y <= 10.8f } &&
+                                dtPlay >= 1.15 &&
+                                (nowMs - lastCloudPlayMs) >= 1300L
+                            ) {
+                                // <4ms Hybrid Emergency Reflex: catches deep bridge rushes (Hog/Balloon/Prince) while cloud RTT is in flight!
+                                chosenAction = tactAct.copy(reason = "⚡${tactAct.reason}")
                             }
                         } else if (tactAct.action == "play") {
                             // User explicitly selected Local mode
@@ -604,6 +616,7 @@ class BotService : Service() {
                         battleStartMs = 0L
                         lastPlaySec = 0.0
                         lastPlayedSlot = -1
+                        lastCloudPlayMs = 0L
                         lastCloudDecision = null
                         tracker.reset()
                         oppTracker.reset()
@@ -683,7 +696,7 @@ class BotService : Service() {
             }
 
             val statusTv = TextView(this).apply {
-                text = "CR FirstLight HOF AI v5.0..."
+                text = "CR FirstLight HOF AI v5.1..."
                 setTextColor(Color.WHITE)
                 textSize = 10.0f
                 typeface = Typeface.DEFAULT_BOLD

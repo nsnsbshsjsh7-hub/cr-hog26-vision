@@ -11,10 +11,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch \
     && pip install --no-cache-dir fastapi uvicorn orjson numpy pydantic safetensors tqdm
 
-COPY firstlight_server /app/firstlight_server
-
-# Stream-extract ONLY native_runner/ + the 2 pretrained checkpoints (HOF26 + General)
+# Stream-extract ONLY native_runner/ + the 2 pretrained checkpoints (cached across code edits!)
+COPY firstlight_server/fetch_firstlight.py /app/firstlight_server/fetch_firstlight.py
 RUN python3 /app/firstlight_server/fetch_firstlight.py
+
+COPY firstlight_server /app/firstlight_server
 
 ENV FIRSTLIGHT_ROOT=/app/FirstLight_CR \
     TORCH_THREADS=1 \
