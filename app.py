@@ -1,4 +1,5 @@
 import base64, time
+from collections import deque
 import cv2
 import numpy as np
 from fastapi import FastAPI, File, UploadFile
@@ -11,10 +12,15 @@ class Req(BaseModel):
     img: str
 
 app = FastAPI(title="CR Hog 2.6 Vision AI")
+TRACE = deque(maxlen=25)
 
 @app.get("/health")
 def health():
     return {"ok": True}
+
+@app.get("/trace")
+def trace():
+    return list(TRACE)
 
 @app.post("/act")
 def act(req: Req):
@@ -24,11 +30,13 @@ def act(req: Req):
         return {"a": "wait", "s": -1, "x": 50, "y": 50, "sp": 0, "r": "Bad img"}
     st = parse(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
     mv = decide(st)
-    return {
+    out = {
         "a": mv["a"], "s": mv["s"], "x": mv["x"], "y": mv["y"], "sp": mv["sp"],
         "r": mv["r"], "el": st["elixir"], "hand": st["hand"],
-        "en": len(st["enemies"]), "ms": int((time.time() - t0) * 1000),
+        "en": len(st["enemies"]), "al": len(st["allies"]), "ms": int((time.time() - t0) * 1000),
     }
+    TRACE.append({**out, "t": round(time.time(), 1), "enemies": st["enemies"][:5], "rdy": st["ready"]})
+    return out
 
 @app.post("/debug")
 async def dbg(file: UploadFile = File(...)):
@@ -49,8 +57,9 @@ async def dbg(file: UploadFile = File(...)):
         cv2.putText(bgr, f"PLAY: {mv['r']}", (12, 38), 0, 0.85, (0, 255, 255), 3)
     _, j = cv2.imencode(".jpg", cv2.resize(bgr, (420, int(420 * h / w))), [int(cv2.IMWRITE_JPEG_QUALITY), 80])
     return {
-        "decision": mv, "elixir": st["elixir"], "hand": st["hand"], "enemy_hp": st["enemy_hp"],
-        "enemies": st["enemies"], "allies": st["allies"], "ms": int((time.time() - t0) * 1000),
+        "decision": mv, "elixir": st["elixir"], "hand": st["hand"], "ready": st["ready"],
+        "enemy_hp": st["enemy_hp"], "enemies": st["enemies"], "allies": st["allies"],
+        "ms": int((time.time() - t0) * 1000),
         "preview": "data:image/jpeg;base64," + base64.b64encode(j.tobytes()).decode(),
     }
 
