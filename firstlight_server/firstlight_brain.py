@@ -131,17 +131,16 @@ class FirstLightBrainManager:
         }
         self._use_int8 = os.environ.get("QUANTIZE_INT8", "1") == "1"
         self._single_model = os.environ.get("SINGLE_MODEL_MODE", "1") == "1"
-        self._model_lock = threading.Lock()
+        self._model_lock = threading.RLock()
         self.models: Dict[str, Any] = {}
+        self._sessions: Dict[str, BattleSession] = {}
+        self._sessions_lock = threading.RLock()
 
         # Load HOF26 at startup (or both if RAM >= 1GB)
         self._ensure_model_loaded("HOF26")
         if not self._single_model:
             self._ensure_model_loaded("ProAll")
         self.load_sec = time.perf_counter() - t0
-
-        self._sessions: Dict[str, BattleSession] = {}
-        self._sessions_lock = threading.Lock()
 
     def _trim_mem(self) -> None:
         import gc
