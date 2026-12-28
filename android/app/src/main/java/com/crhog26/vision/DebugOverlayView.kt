@@ -71,11 +71,13 @@ class DebugOverlayView(context: Context) : View(context) {
         val list = ArrayList<Marker>(allies.size + enemies.size)
         for (e in enemies) {
             val (px, py) = GameConstants.tileToScreenPct(e.x, e.y, tall)
-            list.add(Marker(screenW * px / 100f, screenH * py / 100f, GameConstants.shortCardName(e.unit), true))
+            val hpTag = if (e.hpFrac < 0.95f) " ${(e.hpFrac * 100f).toInt()}%" else ""
+            list.add(Marker(screenW * px / 100f, screenH * py / 100f, GameConstants.shortCardName(e.unit) + hpTag, true))
         }
         for (a in allies) {
             val (px, py) = GameConstants.tileToScreenPct(a.x, a.y, tall)
-            list.add(Marker(screenW * px / 100f, screenH * py / 100f, GameConstants.shortCardName(a.unit), false))
+            val hpTag = if (a.hpFrac < 0.95f) " ${(a.hpFrac * 100f).toInt()}%" else ""
+            list.add(Marker(screenW * px / 100f, screenH * py / 100f, GameConstants.shortCardName(a.unit) + hpTag, false))
         }
         markers = list
         postInvalidate()

@@ -18,6 +18,7 @@ class UnitTracker {
         var vy: Float,
         var conf: Float,
         var maxConf: Float,
+        var hpFrac: Float,
         var seenFrames: Int,
         val bornSec: Double,
         var lastSeenSec: Double,
@@ -123,6 +124,7 @@ class UnitTracker {
                     vy = initVy,
                     conf = d.conf,
                     maxConf = d.conf,
+                    hpFrac = d.hpFrac,
                     seenFrames = 1,
                     bornSec = nowSec,
                     lastSeenSec = nowSec,
@@ -156,7 +158,8 @@ class UnitTracker {
                         conf = t.conf,
                         seenFrames = t.seenFrames,
                         bornSec = t.bornSec,
-                        isNewSpawn = t.isNewThisTick
+                        isNewSpawn = t.isNewThisTick,
+                        hpFrac = t.hpFrac
                     )
                 )
             }
@@ -177,6 +180,9 @@ class UnitTracker {
         t.y = d.y
         t.conf = d.conf
         if (d.conf > t.maxConf) t.maxConf = d.conf
+        if (d.hpFrac < 0.99f) {
+            t.hpFrac = (t.hpFrac * 0.45f + d.hpFrac * 0.55f).coerceIn(0.08f, 1.0f)
+        }
         t.seenFrames++
         t.lastSeenSec = nowSec
     }

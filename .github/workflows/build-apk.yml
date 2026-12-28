@@ -89,24 +89,24 @@ jobs:
 
       - name: Rename APK Artifact
         run: |
-          cp android/app/build/outputs/apk/debug/app-debug.apk CRHog26Vision-v5.2.apk
-          ls -lh CRHog26Vision-v5.2.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk CRHog26Vision-v5.3.apk
+          ls -lh CRHog26Vision-v5.3.apk
 
       - name: Upload APK Workflow Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: CRHog26Vision-v5.2-APK
-          path: CRHog26Vision-v5.2.apk
+          name: CRHog26Vision-v5.3-APK
+          path: CRHog26Vision-v5.3.apk
 
       - name: Publish GitHub Release with Direct APK Download
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v5.2-apk"
+          TAG="v5.3-apk"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" CRHog26Vision-v5.2.apk --clobber
+            gh release upload "$TAG" CRHog26Vision-v5.3.apk --clobber
           else
-            gh release create "$TAG" CRHog26Vision-v5.2.apk \
-              --title "CR FirstLight Hall-of-Fame AI v5.2 — Atomic Drag-to-Deploy + Pixel-Exact Xiaomi Grid + 5x Faster Server" \
-              --notes "v5.2 Final Precision Upgrade: replaces 2-tap deploy with atomic single-finger drag-to-deploy (eliminates No-Card-Selected failures & auto-snaps near King Tower/bridges), sub-pixel exact Xiaomi 900x2000 board bounds (11.8%-71.8% Y, 2.0%-97.6% X), stale card-mismatch guard, expanded 2ms bridge enemy rescue, zero startup model-swap freeze, and live fast-server badge."
+            gh release create "$TAG" CRHog26Vision-v5.3.apk \
+              --title "CR FirstLight Hall-of-Fame AI v5.3 — Tower-Attack Vision Fix + Real Troop HP% + Zero 0-Elixir Reset + High Tempo" \
+              --notes "v5.3 Forensic Vision & Tempo Breakthrough (from real battle screenshot + /trace): fixes ALLY_TOWER filter that deleted enemy Hog Riders attacking our towers, full-width arena crop (+9% Hog detection, zero false positives), real troop remaining HP% reading from HP-bar fill, 0-elixir empty-track detection (zero mid-battle LSTM wipes!), tower OCR dropped-digit glitch filter (2417->417), played-slot echo lock for instant combo chaining, auto-polling Render wake-up, and high-tempo GATE_THRESH=0.16."
           fi

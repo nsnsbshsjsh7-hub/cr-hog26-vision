@@ -80,17 +80,17 @@ object FirstLightCloudBrain {
     private var lastProbeMs = 0L
 
     fun isFastServer(): Boolean =
-        isOnline && (serverVersion.startsWith("5.1") || serverVersion.startsWith("5.2") || serverVersion >= "5.1")
+        isOnline && (serverVersion.startsWith("5.1") || serverVersion.startsWith("5.2") || serverVersion.startsWith("5.3") || serverVersion >= "5.1")
 
     fun statusLabel(): String = when {
         isFastServer() -> "سريع ⚡ ($serverVersion)"
         isOnline -> "قديم 5.0! حدّث Render"
-        waking.get() -> "جاري الإيقاظ..."
+        waking.get() -> "جاري الإيقاظ (~50ث)..."
         lastError.isNotEmpty() -> "احتياطي محلي"
         else -> "في الانتظار"
     }
 
-    /** Pre-warms or re-checks the free Render server asynchronously so it is hot before battle starts. */
+    /** Pre-warms or auto-polls Render until ready:true so the user never starts on a sleeping server! */
     fun warmUpAsync(force: Boolean = false, onStatus: ((Boolean) -> Unit)? = null) {
         if (!force && isFastServer()) {
             onStatus?.invoke(true)
@@ -99,28 +99,40 @@ object FirstLightCloudBrain {
         if (!waking.compareAndSet(false, true)) return
         bgExec.execute {
             try {
-                val t0 = SystemClock.elapsedRealtime()
-                val req = Request.Builder().url("$BASE_URL/health").get().build()
-                wakeClient.newCall(req).execute().use { resp ->
-                    val body = resp.body?.string().orEmpty()
-                    if (resp.isSuccessful && body.contains("\"ok\"")) {
-                        val js = runCatching { JSONObject(body) }.getOrNull()
-                        val ver = js?.optString("version", "") ?: ""
-                        // Only route /decide once v5.0 FirstLight server is live!
-                        if (ver.startsWith("5")) {
-                            isOnline = true
-                            serverVersion = ver
-                            lastRttMs = SystemClock.elapsedRealtime() - t0
-                            consecutiveFailures = 0
-                            lastError = ""
+                // Auto-poll up to 12 attempts (~75s) whenever Render is waking up ("loading")!
+                for (attempt in 0 until 12) {
+                    val t0 = SystemClock.elapsedRealtime()
+                    val req = Request.Builder().url("$BASE_URL/health").get().build()
+                    var keepPolling = false
+                    wakeClient.newCall(req).execute().use { resp ->
+                        val body = resp.body?.string().orEmpty()
+                        if (resp.isSuccessful && body.contains("\"ok\"")) {
+                            val js = runCatching { JSONObject(body) }.getOrNull()
+                            val ver = js?.optString("version", "") ?: ""
+                            val ready = js?.optBoolean("ready", false) ?: false
+                            if (ver.startsWith("5") && ready) {
+                                isOnline = true
+                                serverVersion = ver
+                                lastRttMs = SystemClock.elapsedRealtime() - t0
+                                consecutiveFailures = 0
+                                lastError = ""
+                            } else if (ver == "loading" || (js?.optBoolean("loading", false) == true)) {
+                                isOnline = false
+                                lastError = "Loading HOF26..."
+                                keepPolling = true
+                            } else {
+                                isOnline = false
+                                lastError = "Server updating..."
+                            }
                         } else {
                             isOnline = false
-                            lastError = "Server updating..."
+                            lastError = "HTTP ${resp.code}"
+                            keepPolling = resp.code in listOf(502, 503, 504)
                         }
-                    } else {
-                        isOnline = false
-                        lastError = "HTTP ${resp.code}"
                     }
+                    onStatus?.invoke(isOnline)
+                    if (isOnline || !keepPolling) break
+                    Thread.sleep(6000L)
                 }
             } catch (e: Exception) {
                 isOnline = false
@@ -149,7 +161,7 @@ object FirstLightCloudBrain {
     }
 
     /**
-     * Synchronous ~550-byte JSON call meant to run exclusively on Thread 3 (Cloud Brain coroutine).
+     * Synchronous ~600-byte JSON call meant to run exclusively on Thread 3 (Cloud Brain coroutine).
      * Never blocks Thread 1's 25-FPS local reflexes!
      */
     fun decide(
@@ -159,7 +171,8 @@ object FirstLightCloudBrain {
         allies: List<TrackedUnit>,
         enemies: List<TrackedUnit>,
         oppTracker: OpponentTracker,
-        mode: String // "auto", "hof26", "general"
+        mode: String, // "auto", "hof26", "general"
+        lockedSlot: Int = -1
     ): CloudDecision? {
         val nowMs = SystemClock.elapsedRealtime()
         if (!isOnline) {
@@ -183,7 +196,9 @@ object FirstLightCloudBrain {
             root.put("hand", handArr)
 
             val rdyArr = JSONArray()
-            for (r in st.ready) rdyArr.put(if (r) 1 else 0)
+            for (i in st.ready.indices) {
+                rdyArr.put(if (st.ready[i] && i != lockedSlot) 1 else 0)
+            }
             root.put("rdy", rdyArr)
 
             val deckArr = JSONArray()
@@ -200,6 +215,7 @@ object FirstLightCloudBrain {
                         .put((u.vx * 10f).toInt() / 10.0)
                         .put((u.vy * 10f).toInt() / 10.0)
                         .put(u.id)
+                        .put((u.hpFrac * 100f).toInt() / 100.0)
                 )
             }
             root.put("al", alArr)
@@ -214,6 +230,7 @@ object FirstLightCloudBrain {
                         .put((u.vx * 10f).toInt() / 10.0)
                         .put((u.vy * 10f).toInt() / 10.0)
                         .put(u.id)
+                        .put((u.hpFrac * 100f).toInt() / 100.0)
                 )
             }
             root.put("en", enArr)

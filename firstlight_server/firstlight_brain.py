@@ -358,7 +358,9 @@ class FirstLightBrainManager:
                 if owner == 1 and ty <= 15.0:
                     en_close += 1
                 ekind = "building" if sc_cid in BUILDING_IDS else "troop"
-                hp = self.sc_to_hp.get(sc_cid, 900.0)
+                max_hp = self.sc_to_hp.get(sc_cid, 900.0)
+                hp_frac = float(np.clip(float(item[6]), 0.08, 1.0)) if len(item) > 6 else 1.0
+                hp = max_hp * hp_frac
                 eid = 1_000_000 + owner * 500_000 + uid
                 entities.append(
                     EntityStateV1(
@@ -369,7 +371,7 @@ class FirstLightBrainManager:
                         position=(wx, wy),
                         velocity=(vx, vy),
                         hitpoints=hp,
-                        max_hitpoints=hp,
+                        max_hitpoints=max_hp,
                         native_data_global_id=self.sc_to_global_id.get(sc_cid),
                     )
                 )

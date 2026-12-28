@@ -62,9 +62,11 @@ class VisionEngine(context: Context) {
     private var lutTall = true
     private val arenaMapX = IntArray(352)
     private val arenaMapY = IntArray(480)
-    private val nnEnemyHp = intArrayOf(2534, 2534)
-    private val nnAllyHp = intArrayOf(2534, 2534)
+    private val nnEnemyHp = intArrayOf(3052, 3052)
+    private val nnAllyHp = intArrayOf(3052, 3052)
     private val towerMissingStreak = intArrayOf(0, 0, 0, 0)
+    private val pendingTowerHp = intArrayOf(-1, -1, -1, -1)
+    private val pendingTowerHits = intArrayOf(0, 0, 0, 0)
     private var lastHpMs: Long = 0L
 
     // Thread-1-only buffers (card_embedder [4 hand + 1 next card = 5 batch] + elixir_digits + fast HP-bar scanner)
@@ -188,18 +190,22 @@ class VisionEngine(context: Context) {
         cachedHandSig = null
         cachedHand = listOf("blank", "blank", "blank", "blank")
         cachedNextCard = "blank"
-        nnEnemyHp[0] = 2534
-        nnEnemyHp[1] = 2534
-        nnAllyHp[0] = 2534
-        nnAllyHp[1] = 2534
-        for (i in 0 until 4) towerMissingStreak[i] = 0
+        nnEnemyHp[0] = 3052
+        nnEnemyHp[1] = 3052
+        nnAllyHp[0] = 3052
+        nnAllyHp[1] = 3052
+        for (i in 0 until 4) {
+            towerMissingStreak[i] = 0
+            pendingTowerHp[i] = -1
+            pendingTowerHits[i] = 0
+        }
         lastHpMs = 0L
         for (i in 0 until 3) elixirRing[i] = -1
         lastStableElixir = 0
         optimisticDebit = 0f
         optimisticDebitMs = 0L
         latestNeural.set(
-            NeuralSnapshot(emptyList(), emptyList(), intArrayOf(2534, 2534), intArrayOf(2534, 2534), 0L, 0L)
+            NeuralSnapshot(emptyList(), emptyList(), intArrayOf(3052, 3052), intArrayOf(3052, 3052), 0L, 0L)
         )
     }
 
@@ -222,14 +228,17 @@ class VisionEngine(context: Context) {
         val tall = (h.toFloat() / max(1, w).toFloat()) > 1.92f
         val snap = latestNeural.get()
 
-        // 1) Instant Pink Elixir Bar Scan (< 0.15ms)
+        // 1) Instant Pink Elixir Bar Scan (< 0.15ms) + 0-Elixir Empty Track Guard
         var rawElixir = scanElixirBar(pixels, w, h, tall)
         var confirmedInBattle = rawElixir > 0
         if (!confirmedInBattle) {
             val (txt, conf) = runElixirOcr(pixels, w, h, tall)
             val parsed = txt.toIntOrNull()
-            if (parsed != null && parsed in 0..10 && conf >= 0.82f) {
+            if (parsed != null && parsed in 0..10 && conf >= 0.72f) {
                 rawElixir = parsed
+                confirmedInBattle = true
+            } else if (hasEmptyElixirTrack(pixels, w, h, tall)) {
+                rawElixir = 0
                 confirmedInBattle = true
             }
         }
@@ -397,7 +406,7 @@ class VisionEngine(context: Context) {
             if (bestB >= 0) {
                 usedBar[bestB] = true
                 val b = bars[bestB]
-                out.add(DetectedUnit(n.unit, b.x * 0.7f + n.x * 0.3f, b.y * 0.7f + n.y * 0.3f, n.conf))
+                out.add(DetectedUnit(n.unit, b.x * 0.7f + n.x * 0.3f, b.y * 0.7f + n.y * 0.3f, n.conf, b.hpFrac))
             } else if (includeUnmatchedNeural) {
                 out.add(n)
             }
@@ -414,7 +423,7 @@ class VisionEngine(context: Context) {
                     }
                     if (!nearAnyNeural) {
                         val safeClass = if (b.unit == "giant") "giant" else "knight"
-                        out.add(DetectedUnit(safeClass, b.x, b.y, 0.56f))
+                        out.add(DetectedUnit(safeClass, b.x, b.y, 0.56f, b.hpFrac))
                     }
                 }
             }
@@ -423,7 +432,8 @@ class VisionEngine(context: Context) {
     }
 
     /**
-     * Ultra-fast (< 2ms) live crimson/cyan HP-bar detector for 25-FPS troop tracking between neural frames.
+     * Ultra-fast (< 2ms) live crimson/cyan HP-bar detector + real remaining HP% extractor
+     * (measures filled crimson/cyan width vs adjacent dark-maroon/navy empty bar track).
      */
     private fun scanLiveHpBars(
         pixels: IntArray, w: Int, h: Int, tall: Boolean, enemy: Boolean,
@@ -434,8 +444,14 @@ class VisionEngine(context: Context) {
         val x1 = (w * 0.04f).toInt().coerceIn(0, w - 1)
         val x2 = (w * 0.96f).toInt().coerceIn(x1 + 1, w)
 
-        // Find horizontal runs of crimson/cyan HP bar pixels (step 2 vertically for 2x speed!)
-        class BarCluster(var sumX: Float, var sumY: Float, var minX: Int, var maxX: Int, var count: Int)
+        class BarCluster(
+            var sumX: Float,
+            var sumY: Float,
+            var minX: Int,
+            var maxX: Int,
+            var maxEmptyRight: Int,
+            var count: Int
+        )
         val clusters = ArrayList<BarCluster>(12)
 
         var y = y1
@@ -448,7 +464,8 @@ class VisionEngine(context: Context) {
                 val g = (p shr 8) and 0xFF
                 val b = p and 0xFF
                 val hit = if (enemy) {
-                    (r >= 200 && g <= 52 && b <= 112 && (r - g) >= 152)
+                    // Calibrated on real Xiaomi CR battle screenshot: crimson bar top is (254,72,128), bottom (220,45,90)
+                    (r >= 195 && g <= 85 && b <= 145 && (r - g) >= 135)
                 } else {
                     (b >= 205 && r <= 68 && g >= 135 && (b - r) >= 145)
                 }
@@ -460,7 +477,7 @@ class VisionEngine(context: Context) {
                         val g2 = (p2 shr 8) and 0xFF
                         val b2 = p2 and 0xFF
                         val h2 = if (enemy) {
-                            (r2 >= 195 && g2 <= 60 && b2 <= 120 && (r2 - g2) >= 145)
+                            (r2 >= 190 && g2 <= 90 && b2 <= 150 && (r2 - g2) >= 130)
                         } else {
                             (b2 >= 200 && r2 <= 75 && g2 >= 130 && (b2 - r2) >= 140)
                         }
@@ -469,6 +486,26 @@ class VisionEngine(context: Context) {
                     }
                     val runLen = x - runStart
                     if (runLen >= 6 && runLen <= (w * 0.16f).toInt()) {
+                        // Scan dark empty HP-bar track immediately to the right of filled run to compute real HP%!
+                        var emptyRight = 0
+                        val maxEmptyScan = min(x2, runStart + (w * 0.14f).toInt())
+                        var ex = x
+                        while (ex < maxEmptyScan) {
+                            val ep = pixels[rowOff + ex]
+                            val er = (ep shr 16) and 0xFF
+                            val eg = (ep shr 8) and 0xFF
+                            val eb = ep and 0xFF
+                            val isEmpty = if (enemy) {
+                                // Measured dark-maroon empty track on real Hog Rider bar: RGB ~(100,41,65)
+                                (er in 55..145 && eg <= 58 && eb in 28..95 && (er - eg) >= 28)
+                            } else {
+                                (eb in 55..135 && er <= 48 && eg in 30..85 && (eb - er) >= 24)
+                            }
+                            if (!isEmpty) break
+                            emptyRight++
+                            ex++
+                        }
+
                         val cx = (runStart + x) * 0.5f
                         var merged = false
                         for (cl in clusters) {
@@ -479,13 +516,14 @@ class VisionEngine(context: Context) {
                                 cl.sumY += y * runLen
                                 if (runStart < cl.minX) cl.minX = runStart
                                 if (x > cl.maxX) cl.maxX = x
+                                if (emptyRight > cl.maxEmptyRight) cl.maxEmptyRight = emptyRight
                                 cl.count += runLen
                                 merged = true
                                 break
                             }
                         }
                         if (!merged && clusters.size < 20) {
-                            clusters.add(BarCluster(cx * runLen, y.toFloat() * runLen, runStart, x, runLen))
+                            clusters.add(BarCluster(cx * runLen, y.toFloat() * runLen, runStart, x, emptyRight, runLen))
                         }
                     }
                 } else {
@@ -504,26 +542,29 @@ class VisionEngine(context: Context) {
             val (tx, ty) = GameConstants.screenPctToTile(px, py, tall)
             if (ty < 1.5f || ty > 29.8f) continue
 
-            // Exclude standing princess/king tower HP bars!
+            // Exclude standing princess/king tower HP bars (tightly around the tower HP text, not attacking troops!)
             if (nearTowerBar(tx, ty, enHp, alHp)) continue
 
-            val bwFrac = (cl.maxX - cl.minX).toFloat() / max(1, w).toFloat()
+            val filledW = max(1, cl.maxX - cl.minX)
+            val totalW = filledW + cl.maxEmptyRight
+            val hpFrac = (filledW.toFloat() / totalW.toFloat()).coerceIn(0.10f, 1.0f)
+            val bwFrac = totalW.toFloat() / max(1, w).toFloat()
             val guess = when {
                 bwFrac >= 0.085f -> "giant"
                 bwFrac >= 0.052f -> "knight"
                 else -> "skeleton"
             }
-            out.add(DetectedUnit(guess, tx, ty, 0.62f))
+            out.add(DetectedUnit(guess, tx, ty, 0.62f, hpFrac))
         }
         return out
     }
 
     private fun nearTowerBar(tx: Float, ty: Float, enHp: IntArray, alHp: IntArray): Boolean {
-        if (enHp[0] > 0 && tx in 1.0f..6.2f && ty in 22.8f..28.5f) return true
-        if (enHp[1] > 0 && tx in 11.8f..17.0f && ty in 22.8f..28.5f) return true
-        if (alHp[0] > 0 && tx in 1.0f..6.2f && ty in 3.8f..9.2f) return true
-        if (alHp[1] > 0 && tx in 11.8f..17.0f && ty in 3.8f..9.2f) return true
-        if (tx in 6.0f..12.0f && (ty in 26.5f..31.5f || ty in 0.5f..5.5f)) return true
+        if (enHp[0] > 0 && tx in 1.5f..5.5f && ty in 24.5f..28.5f) return true
+        if (enHp[1] > 0 && tx in 12.5f..16.5f && ty in 24.5f..28.5f) return true
+        if (alHp[0] > 0 && tx in 1.8f..5.2f && ty in 4.2f..6.2f) return true
+        if (alHp[1] > 0 && tx in 12.8f..16.2f && ty in 4.2f..6.2f) return true
+        if (tx in 6.5f..11.5f && (ty in 27.5f..31.5f || ty in 0.5f..4.2f)) return true
         return false
     }
 
@@ -554,10 +595,12 @@ class VisionEngine(context: Context) {
         lutH = h
         lutTall = tall
         if (tall) {
-            val sx0 = -0.0523f * w
-            val sxSpan = (1.0568f - (-0.0523f)) * w
-            val sy0 = 0.0507f * h
-            val sySpan = (0.7266f - 0.0507f) * h
+            // Verified on user's real Xiaomi 900x2000 battle screenshot: full-width 0.0..1.0 / 0.055..0.725
+            // increases EN hog_rider detection from 0.408 -> 0.497 and removes edge false positives!
+            val sx0 = 0.0f
+            val sxSpan = w.toFloat()
+            val sy0 = 0.055f * h
+            val sySpan = (0.725f - 0.055f) * h
             for (dx in 0 until 352) {
                 arenaMapX[dx] = (sx0 + (dx + 0.5f) / 352f * sxSpan).toInt().coerceIn(0, w - 1)
             }
@@ -576,6 +619,25 @@ class VisionEngine(context: Context) {
                 arenaMapY[dy] = (sy0 + (dy + 0.5f) / 480f * sySpan).toInt().coerceIn(0, h - 1)
             }
         }
+    }
+
+    /** Detects the dark-navy empty elixir track at y=98% so 0.0 elixir NEVER falsely exits battle! */
+    private fun hasEmptyElixirTrack(pixels: IntArray, w: Int, h: Int, tall: Boolean): Boolean {
+        val ey = (h * (if (tall) 0.980f else 0.974f)).toInt().coerceIn(0, h - 1)
+        val rowOff = ey * w
+        var hits = 0
+        val total = 16
+        for (i in 0 until total) {
+            val x = (w * (0.34f + i * (0.60f / total))).toInt().coerceIn(0, w - 1)
+            val p = pixels[rowOff + x]
+            val r = (p shr 16) and 0xFF
+            val g = (p shr 8) and 0xFF
+            val b = p and 0xFF
+            val isNavyTrack = (r <= 28 && g in 28..78 && b in 82..145 && (b - r) >= 60)
+            val isPinkElixir = (r > 155 && b > 135 && g < 145 && (r + b - 2 * g) > 125)
+            if (isNavyTrack || isPinkElixir) hits++
+        }
+        return hits >= 10
     }
 
     private fun findColorCenter(
@@ -926,6 +988,7 @@ class VisionEngine(context: Context) {
             if (ty < 1.0f || ty > 30.5f) continue
 
             val unitName = GameConstants.DETECTOR_UNITS[cd.ch / 2]
+            val isEnemyDet = (cd.ch and 1) == 1
             val isAir = unitName in GameConstants.AIR_UNITS
             val nonColliding = unitName in GameConstants.NON_COLLIDING_UNITS
 
@@ -934,12 +997,17 @@ class VisionEngine(context: Context) {
                 val tileY = ty.toInt()
                 if ((tileY == 15 || tileY == 16) && tileX !in 2..4 && tileX !in 13..15) continue
 
-                if (nnEnemyHp[0] > 0 && inBox(tx, ty, GameConstants.ENEMY_LEFT_TOWER)) continue
-                if (nnEnemyHp[1] > 0 && inBox(tx, ty, GameConstants.ENEMY_RIGHT_TOWER)) continue
-                if (nnAllyHp[0] > 0 && inBox(tx, ty, GameConstants.ALLY_LEFT_TOWER)) continue
-                if (nnAllyHp[1] > 0 && inBox(tx, ty, GameConstants.ALLY_RIGHT_TOWER)) continue
-                if (inBox(tx, ty, GameConstants.ENEMY_KING_TOWER)) continue
-                if (inBox(tx, ty, GameConstants.ALLY_KING_TOWER)) continue
+                // NEVER exclude enemy troops standing against OUR towers (e.g. Hog Rider hitting our tower!),
+                // nor ally troops standing against ENEMY towers! Only filter same-side archer false-triggers.
+                if (isEnemyDet) {
+                    if (nnEnemyHp[0] > 0 && inBox(tx, ty, GameConstants.ENEMY_LEFT_TOWER)) continue
+                    if (nnEnemyHp[1] > 0 && inBox(tx, ty, GameConstants.ENEMY_RIGHT_TOWER)) continue
+                    if (inBox(tx, ty, GameConstants.ENEMY_KING_TOWER)) continue
+                } else {
+                    if (nnAllyHp[0] > 0 && inBox(tx, ty, GameConstants.ALLY_LEFT_TOWER)) continue
+                    if (nnAllyHp[1] > 0 && inBox(tx, ty, GameConstants.ALLY_RIGHT_TOWER)) continue
+                    if (inBox(tx, ty, GameConstants.ALLY_KING_TOWER)) continue
+                }
             }
 
             val grp = footGroup[cd.ch]
@@ -957,7 +1025,7 @@ class VisionEngine(context: Context) {
             prev.add(tx to ty)
 
             val det = DetectedUnit(unitName, tx, ty, cd.prob)
-            if ((cd.ch and 1) == 1) enemies.add(det) else allies.add(det)
+            if (isEnemyDet) enemies.add(det) else allies.add(det)
         }
         return allies to enemies
     }
@@ -978,7 +1046,7 @@ class VisionEngine(context: Context) {
                 intArrayOf((w * (65f / 368f)).toInt(), (h * (104f / 652f)).toInt(), (w * (129f / 368f)).toInt(), (h * (136f / 652f)).toInt()),
                 intArrayOf((w * (245f / 368f)).toInt(), (h * (104f / 652f)).toInt(), (w * (309f / 368f)).toInt(), (h * (136f / 652f)).toInt()),
                 intArrayOf((w * (65f / 368f)).toInt(), (h * (400f / 652f)).toInt(), (w * (129f / 368f)).toInt(), (h * (432f / 652f)).toInt()),
-                intArrayOf((w * (245f / 368f)).toInt(), (h * (400f / 652f)).toInt(), (w * (309f / 652f)).toInt(), (h * (432f / 652f)).toInt())
+                intArrayOf((w * (245f / 368f)).toInt(), (h * (400f / 652f)).toInt(), (w * (309f / 368f)).toInt(), (h * (432f / 652f)).toInt())
             )
         }
 
@@ -1004,7 +1072,25 @@ class VisionEngine(context: Context) {
             val curHp = if (i < 2) nnEnemyHp[i] else nnAllyHp[i - 2]
             if (hp != null && hp in 1..5000 && conf >= 0.72f) {
                 towerMissingStreak[i] = 0
-                if (i < 2) nnEnemyHp[i] = hp else nnAllyHp[i - 2] = hp
+                // Glitch filter: prevent single-frame dropped-digit jumps (e.g. 2417 -> 417 when a troop occludes '2'!)
+                val bigDrop = curHp > 0 && (curHp - hp) > 1100
+                if (bigDrop) {
+                    if (pendingTowerHp[i] > 0 && abs(pendingTowerHp[i] - hp) <= 450) {
+                        pendingTowerHits[i]++
+                    } else {
+                        pendingTowerHp[i] = hp
+                        pendingTowerHits[i] = 1
+                    }
+                    if (pendingTowerHits[i] >= 2) {
+                        if (i < 2) nnEnemyHp[i] = hp else nnAllyHp[i - 2] = hp
+                        pendingTowerHp[i] = -1
+                        pendingTowerHits[i] = 0
+                    }
+                } else {
+                    pendingTowerHp[i] = -1
+                    pendingTowerHits[i] = 0
+                    if (i < 2) nnEnemyHp[i] = hp else nnAllyHp[i - 2] = hp
+                }
             } else if (curHp in 1..550) {
                 towerMissingStreak[i]++
                 if (towerMissingStreak[i] >= 3) {

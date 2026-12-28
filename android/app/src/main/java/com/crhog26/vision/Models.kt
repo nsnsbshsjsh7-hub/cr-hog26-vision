@@ -6,7 +6,8 @@ data class DetectedUnit(
     val unit: String,
     val x: Float,
     val y: Float,
-    val conf: Float
+    val conf: Float,
+    val hpFrac: Float = 1.0f
 )
 
 data class TrackedUnit(
@@ -19,7 +20,8 @@ data class TrackedUnit(
     val conf: Float,
     val seenFrames: Int,
     val bornSec: Double,
-    val isNewSpawn: Boolean
+    val isNewSpawn: Boolean,
+    val hpFrac: Float = 1.0f
 ) {
     /** Predicts tile X after [dtSec] (clamped to arena bounds). */
     fun predX(dtSec: Float = 0.85f): Float = (x + vx * dtSec).coerceIn(0.5f, 17.5f)
