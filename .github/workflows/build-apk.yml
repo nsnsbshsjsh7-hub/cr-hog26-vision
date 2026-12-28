@@ -37,7 +37,7 @@ jobs:
       - name: Export FirstLight_CR + FL-Royale On-Device INT8 ONNX & Pure-NumPy Semantics
         run: |
           pip install --quiet --index-url https://download.pytorch.org/whl/cpu torch
-          pip install --quiet numpy onnx onnxscript onnxruntime
+          pip install --quiet numpy onnx onnxscript onnxruntime orjson
           python3 tools/export_android_firstlight.py
           ls -lh android/app/src/main/assets/firstlight/
 
