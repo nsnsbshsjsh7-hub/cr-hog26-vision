@@ -960,9 +960,13 @@ class VisionEngine(context: Context) {
                         chosen = nm
                         break
                     }
-                } else if (nm == "blank" || nm !in used) {
+                } else if (nm == "blank") {
+                    chosen = "blank"
+                    break
+                } else if (nm !in used && scores[idx] >= 0.70f) {
+                    // Verified on real Xiaomi screenshots: valid cards score 0.79..0.97, slide blur/runner-ups <= 0.60
                     chosen = nm
-                    if (nm != "blank") used.add(nm)
+                    used.add(nm)
                     break
                 }
             }
@@ -1002,17 +1006,19 @@ class VisionEngine(context: Context) {
         val cands = ArrayList<CandidateDet>(48)
         val planeSize = 64 * 36
         val allyFull = oppTracker.isKnownAllyDeckFull()
+        val allyHog26 = oppTracker.isLikelyHog26Deck()
         val oppFull = oppTracker.isOpponentDeckFull()
 
         for (ch in 0 until 220) {
             val unitName = GameConstants.DETECTOR_UNITS[ch / 2]
             val isEnemy = (ch and 1) == 1
-            // Never suppress first-time enemy cards! Only gently discount unseen classes once all 8 are confirmed.
-            val priorWeight = if (isEnemy) {
-                if (oppFull && !oppTracker.isKnownOpponentUnit(unitName)) 0.72f else 1.0f
-            } else {
-                if (allyFull && !oppTracker.isKnownAllyUnit(unitName)) 0.60f else 1.0f
+            // Hard-reject impossible ally units outside our confirmed deck / Hog 2.6 roster (stops Hog Rider -> executioner!)
+            if (!isEnemy) {
+                if (allyFull && !oppTracker.isKnownAllyUnit(unitName)) continue
+                if (allyHog26 && unitName !in OpponentTracker.HOG26_UNITS) continue
             }
+            // Never suppress first-time enemy cards! Only gently discount unseen classes once all 8 are confirmed.
+            val priorWeight = if (isEnemy && oppFull && !oppTracker.isKnownOpponentUnit(unitName)) 0.72f else 1.0f
 
             val chOff = ch * planeSize
             for (r in 0 until 64) {

@@ -7,4 +7,6 @@ android/.gradle/
 android/build/
 android/app/build/
 android/app/src/main/assets/
+android/app/src/main/python/native_runner/
+android/app/src/main/python/firstlight_numpy.py
 *.apk

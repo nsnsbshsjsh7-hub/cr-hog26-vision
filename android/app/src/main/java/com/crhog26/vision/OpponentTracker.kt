@@ -9,6 +9,17 @@ import kotlin.math.abs
  */
 class OpponentTracker {
 
+    companion object {
+        val HOG26_CARDS: Set<String> = setOf(
+            "hog_rider", "musketeer", "cannon", "ice_golem",
+            "ice_spirit", "skeletons", "fireball", "the_log"
+        )
+        val HOG26_UNITS: Set<String> = setOf(
+            "hog_rider", "musketeer", "cannon", "ice_golem",
+            "ice_spirit", "skeleton"
+        )
+    }
+
     private val allyDeckCards = LinkedHashSet<String>()
     private val allyAllowedUnits = HashSet<String>()
     private val allyCardObsCounts = HashMap<String, Int>()
@@ -65,6 +76,13 @@ class OpponentTracker {
     }
 
     fun isKnownAllyDeckFull(): Boolean = allyDeckCards.size >= 8
+
+    fun isLikelyHog26Deck(): Boolean {
+        if (allyDeckCards.size < 4) return false
+        val hogHits = allyDeckCards.count { it in HOG26_CARDS }
+        val nonHog = allyDeckCards.size - hogHits
+        return (hogHits >= 4 && nonHog == 0) || (hogHits >= 6 && nonHog <= 1)
+    }
 
     fun isKnownOpponentUnit(detectorUnit: String): Boolean {
         if (oppDeckCards.isEmpty()) return true

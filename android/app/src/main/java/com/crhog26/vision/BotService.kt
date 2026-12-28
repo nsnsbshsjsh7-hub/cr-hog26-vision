@@ -222,7 +222,7 @@ class BotService : Service() {
         }
 
         isRunningService = true
-        FirstLightCloudBrain.warmUpAsync()
+        FirstLightOnDeviceBrain.initAsync(applicationContext)
         resolveDisplayMetrics()
         showFloatingHud()
 
@@ -239,10 +239,10 @@ class BotService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val ch = NotificationChannel(
                 NOTIF_CHANNEL_ID,
-                "CR FirstLight HOF AI v5.4",
+                "CR FirstLight + FL-Royale v6.0",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "On-Device 25-FPS Vision + FirstLight_CR Hall-of-Fame 12.68M Neural Brain"
+                description = "100% On-Device Offline FirstLight_CR + FL-Royale Neural Brain + 25-FPS Vision"
             }
             val nm = getSystemService(NotificationManager::class.java)
             nm.createNotificationChannel(ch)
@@ -263,8 +263,8 @@ class BotService : Service() {
 
         val notif: Notification = NotificationCompat.Builder(this, NOTIF_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_fg)
-            .setContentTitle("CR FirstLight HOF AI v5.4 👑")
-            .setContentText("رؤية محلية 25 FPS + عقل FirstLight قاعة المشاهير (12.68M)")
+            .setContentTitle("CR FirstLight v6.0 محلي 100% ⚡👑")
+            .setContentText("رؤية 25 FPS + عقل FirstLight_CR (HOF26 Specialist 2 + ProAll) داخل الهاتف")
             .setOngoing(true)
             .setContentIntent(openIntent)
             .addAction(0, "إيقاف", stopIntent)
@@ -321,7 +321,7 @@ class BotService : Service() {
             imageReader = reader
 
             virtualDisplay = mp.createVirtualDisplay(
-                "CRFirstLightV5",
+                "CRFirstLightV6",
                 capW,
                 capH,
                 densityDpi,
@@ -362,19 +362,19 @@ class BotService : Service() {
             }
         }
 
-        // Thread 3: Steady 250ms Recurrent Heartbeat to FirstLight_CR Hall-of-Fame Brain (~550-byte JSON)
+        // Thread 3: Steady 250ms 100% On-Device Offline FirstLight_CR + FL-Royale Neural Brain (~25-45ms!)
         cloudJob = serviceScope.launch(cloudDispatcher) {
             var lastSentTick = -1
             while (isActive) {
                 val mode = currentBrainMode()
                 val snap = latestBattleSnap.get()
-                if (!botActive || !modelsReady || mode == "local" || snap == null) {
-                    delay(120L)
+                if (!botActive || !modelsReady || mode == "local" || snap == null || !FirstLightOnDeviceBrain.isReady) {
+                    delay(80L)
                     continue
                 }
                 val ageMs = SystemClock.elapsedRealtime() - snap.timestampMs
                 if (ageMs > 1500L) {
-                    delay(80L)
+                    delay(60L)
                     continue
                 }
 
@@ -382,7 +382,7 @@ class BotService : Service() {
                 val reqTick = if (snap.tick <= lastSentTick) lastSentTick + 5 else snap.tick
                 val lockedSlot = if ((tReq - lastPlayElapsedMsVolatile) <= 1250L) lastPlayedSlotVolatile else -1
                 val dec = try {
-                    FirstLightCloudBrain.decide(
+                    FirstLightOnDeviceBrain.decide(
                         sid = snap.sid,
                         tick = reqTick,
                         st = snap.state,
@@ -404,24 +404,24 @@ class BotService : Service() {
                     if (dec.action == "play" && dec.slot in 0..3) {
                         pendingCloudPlay.set(PendingCloudPlay(dec, doneMs))
                     }
-                    // Keep steady ~250ms cadence matching FirstLight_CR's 5-tick training rhythm!
+                    // Keep exact 250ms cadence matching FirstLight_CR's 5-tick Hall-of-Fame training rhythm!
                     val spent = doneMs - tReq
                     delay((250L - spent).coerceIn(20L, 250L))
                 } else {
-                    delay(260L)
+                    delay(150L)
                 }
             }
         }
 
         // Thread 1: Ultra-Fast 25-FPS Local Reflex, Guardrails, & Tap Executor
         reflexJob = serviceScope.launch(reflexDispatcher) {
-            updateHud("تحميل رؤية FirstLight v5.4...", "5 نماذج ONNX محلية + ربط HOF Brain")
+            updateHud("تحميل FirstLight v6.0 محلياً...", "5 نماذج رؤية + عقل FirstLight ONNX")
             try {
                 if (visionEngine == null) visionEngine = VisionEngine(applicationContext)
                 modelsReady = true
                 val ep = if (visionEngine?.xnnpackActive == true) "XNN⚡" else "CPU"
-                val srv = if (FirstLightCloudBrain.isFastServer()) "HOF⚡" else "Wake..."
-                updateHud("v5.4 FirstLight جاهز ($ep | $srv)", "افتح كلاش رويال واضغط Start")
+                val br = if (FirstLightOnDeviceBrain.isReady) "HOF26⚡" else "تحميل..."
+                updateHud("v6.0 محلي 100% ($ep | $br)", "افتح كلاش رويال واضغط Start")
             } catch (e: Throwable) {
                 updateHud("خطأ تحميل الرؤية", e.message?.take(42) ?: "Error")
                 return@launch
@@ -472,6 +472,8 @@ class BotService : Service() {
                     if (battleStartMs == 0L) {
                         battleStartMs = nowMs
                         battleSessionId = newSessionId()
+                        lastCloudReplyMs = 0L
+                        lastCloudDecision = null
                     }
 
                     // Hand off frame copy to Thread 2 whenever ready (non-blocking!)
@@ -487,7 +489,7 @@ class BotService : Service() {
                         debugOverlay?.updateScene(allies, enemies, realW, realH, st.tall)
                     }
 
-                    // Publish latest snapshot for Thread 3 (FirstLight_CR cloud brain heartbeat)
+                    // Publish latest snapshot for Thread 3 (100% On-Device FirstLight_CR brain)
                     val tick = ((nowMs - battleStartMs) / 50L).toInt().coerceAtLeast(0)
                     latestBattleSnap.set(BattleSnapshot(battleSessionId, tick, st, allies, enemies, nowMs))
 
@@ -496,19 +498,19 @@ class BotService : Service() {
                     val minTapCd = if (closeEnemies.isNotEmpty()) 0.45 else 0.55
 
                     val mode = currentBrainMode()
-                    val cloudAlive = (mode != "local") &&
-                        FirstLightCloudBrain.isOnline &&
-                        (nowMs - lastCloudReplyMs) <= 9500L
+                    val brainAlive = (mode != "local") &&
+                        FirstLightOnDeviceBrain.isReady &&
+                        ((nowMs - battleStartMs) < 3500L || (nowMs - lastCloudReplyMs) <= 4500L)
 
                     var chosenAction: BrainAction? = null
-                    val statusPrefix = if (cloudAlive) {
+                    val statusPrefix = if (brainAlive) {
                         val cd = lastCloudDecision
                         val winPct = (((cd?.winVal ?: 0f) + 1f) * 50f).toInt().coerceIn(1, 99)
-                        "${cd?.modelTag ?: "HOF"} W:${winPct}%"
+                        "${cd?.modelTag ?: FirstLightOnDeviceBrain.activeModelTag}⚡ W:${winPct}%"
                     } else if (mode == "local") {
                         "Local"
                     } else {
-                        "Wake->Loc"
+                        "Load->Loc"
                     }
 
                     if (dtPlay >= minTapCd) {
@@ -519,9 +521,9 @@ class BotService : Service() {
                         if (isGuaranteedFinish) {
                             chosenAction = tactAct
                         } else if (mode != "local") {
-                            // 2) PRIMARY BRAIN: FirstLight_CR Hall-of-Fame 12.68M Recurrent Neural Policy!
+                            // 2) PRIMARY BRAIN: 100% On-Device FirstLight_CR (HOF26 Specialist 2 + General 122-card)!
                             val pending = pendingCloudPlay.getAndSet(null)
-                            if (pending != null && (nowMs - pending.createdMs) <= 1800L) {
+                            if (pending != null && (nowMs - pending.createdMs) <= 1400L) {
                                 val dec = pending.decision
                                 val liveCard = st.hand.getOrNull(dec.slot) ?: "blank"
                                 val cardMatches = dec.card.isEmpty() ||
@@ -550,19 +552,9 @@ class BotService : Service() {
                                         score = dec.actProb * 10f
                                     )
                                 }
-                            } else if (!cloudAlive && tactAct.action == "play") {
-                                // Seamless offline / server-waking fallback to local ProUtilityBrain (NEVER stalls!)
+                            } else if (!brainAlive && tactAct.action == "play") {
+                                // Only while cold-loading on first launch (never overrides ready FirstLight_CR!)
                                 chosenAction = tactAct
-                            } else if (
-                                cloudAlive &&
-                                tactAct.action == "play" &&
-                                tactAct.score >= 10.2f &&
-                                enemies.any { it.y <= 9.8f } &&
-                                dtPlay >= 1.25 &&
-                                (nowMs - lastCloudPlayMs) >= 1500L
-                            ) {
-                                // <4ms Hybrid Emergency Reflex: catches deep bridge rushes (Hog/Balloon/Prince) while cloud RTT is in flight!
-                                chosenAction = tactAct.copy(reason = "⚡${tactAct.reason}")
                             }
                         } else if (tactAct.action == "play") {
                             // User explicitly selected Local mode
@@ -571,15 +563,15 @@ class BotService : Service() {
                     }
 
                     val nnMs = ve.latestNeural.get().nnMs
-                    val rttStr = if (cloudAlive) "${FirstLightCloudBrain.lastRttMs}ms" else "NN:${nnMs}ms"
+                    val msStr = if (brainAlive) "${FirstLightOnDeviceBrain.lastInferMs}ms" else "NN:${nnMs}ms"
                     val handStr = st.hand.joinToString(",") { GameConstants.shortCardName(it) }
                     val nextStr = GameConstants.shortCardName(st.nextCard)
                     val line1 = if (chosenAction != null) {
-                        "E:${st.elixir} | ${chosenAction.reason} ($rttStr)"
+                        "E:${st.elixir} | ${chosenAction.reason} ($msStr)"
                     } else {
                         val pPct = ((lastCloudDecision?.actProb ?: 0f) * 100f).toInt()
-                        val waitTag = if (cloudAlive) "$statusPrefix p:${pPct}%" else statusPrefix
-                        "E:${st.elixir} | $waitTag ($rttStr)"
+                        val waitTag = if (brainAlive) "$statusPrefix p:${pPct}%" else statusPrefix
+                        "E:${st.elixir} | $waitTag ($msStr)"
                     }
                     updateHud(
                         line1,
@@ -634,21 +626,22 @@ class BotService : Service() {
                     }
                     // Wait 16 consecutive non-battle frames (~4.5s of confirmed Lobby) before resetting LSTM memory & HP!
                     if (nonBattleStreak == 16) {
-                        FirstLightCloudBrain.resetMatchAsync(battleSessionId)
+                        FirstLightOnDeviceBrain.resetMatch(battleSessionId)
                         battleStartMs = 0L
                         lastPlaySec = 0.0
                         lastPlayedSlot = -1
                         lastPlayedSlotVolatile = -1
                         lastPlayElapsedMsVolatile = 0L
                         lastCloudPlayMs = 0L
+                        lastCloudReplyMs = 0L
                         lastCloudDecision = null
                         tracker.reset()
                         oppTracker.reset()
                         fallbackBrain.reset()
                         ve.resetBattleState()
                     }
-                    if (!FirstLightCloudBrain.isOnline && nonBattleStreak % 20 == 1) {
-                        FirstLightCloudBrain.warmUpAsync()
+                    if (!FirstLightOnDeviceBrain.isReady && nonBattleStreak % 20 == 1) {
+                        FirstLightOnDeviceBrain.initAsync(applicationContext)
                     }
                     if (autoLobby && nonBattleStreak >= 4) {
                         val btn = ve.findLobbyButton(framePixels, capW, capH)
@@ -662,8 +655,8 @@ class BotService : Service() {
                             continue
                         }
                     }
-                    val srvTag = FirstLightCloudBrain.statusLabel()
-                    updateHud("Lobby ($nonBattleStreak) | HOF: $srvTag", "في انتظار المعركة...")
+                    val brTag = FirstLightOnDeviceBrain.statusLabel()
+                    updateHud("Lobby ($nonBattleStreak) | $brTag", "في انتظار المعركة...")
                     delay(280L)
                 }
             }
@@ -720,14 +713,14 @@ class BotService : Service() {
             }
 
             val statusTv = TextView(this).apply {
-                text = "CR FirstLight HOF AI v5.4..."
+                text = "CR FirstLight v6.0 محلي ⚡..."
                 setTextColor(Color.WHITE)
                 textSize = 10.0f
                 typeface = Typeface.DEFAULT_BOLD
                 maxLines = 1
             }
             val teleTv = TextView(this).apply {
-                text = "25-FPS Vision + FirstLight 12.68M HOF Brain"
+                text = "100% On-Device FirstLight_CR + FL-Royale"
                 setTextColor(Color.parseColor("#93C5FD"))
                 textSize = 8.8f
                 maxLines = 1
@@ -770,8 +763,8 @@ class BotService : Service() {
                         fallbackBrain.reset()
                         updateHud("متوقف مؤقتاً", "اضغط Start للاستئناف")
                     } else {
-                        FirstLightCloudBrain.warmUpAsync()
-                        updateHud("v5 FirstLight HOF يعمل 👑", "مراقبة فورية 25 FPS...")
+                        FirstLightOnDeviceBrain.initAsync(applicationContext)
+                        updateHud("v6.0 FirstLight محلي يعمل ⚡👑", "مراقبة 25 FPS + عقل HOF26...")
                     }
                 }
             }

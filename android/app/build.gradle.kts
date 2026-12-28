@@ -1,6 +1,7 @@
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
+    id("com.chaquo.python")
 }
 
 android {
@@ -11,11 +12,12 @@ android {
         applicationId = "com.crhog26.vision"
         minSdk = 26
         targetSdk = 34
-        versionCode = 9
-        versionName = "5.4"
+        versionCode = 10
+        versionName = "6.0"
 
         ndk {
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+            // Chaquopy Python 3.12 supports 64-bit Android ABIs (Xiaomi arm64-v8a)
+            abiFilters += listOf("arm64-v8a")
         }
     }
 
@@ -57,8 +59,19 @@ android {
 
     packaging {
         jniLibs {
-            useLegacyPackaging = false
+            useLegacyPackaging = true
         }
+    }
+}
+
+chaquopy {
+    defaultConfig {
+        version = "3.12"
+        buildPython("python3")
+        pip {
+            install("numpy==1.26.2")
+        }
+        extractPackages("native_runner")
     }
 }
 
@@ -66,6 +79,6 @@ dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
-    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 }

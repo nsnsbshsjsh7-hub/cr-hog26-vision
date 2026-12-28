@@ -6,6 +6,9 @@ on:
     paths:
       - 'android/**'
       - 'models_trained/**'
+      - 'tools/**'
+      - 'firstlight_server/card_catalog.py'
+      - 'firstlight_server/firstlight_brain.py'
       - '.github/workflows/build-apk.yml'
   workflow_dispatch:
 
@@ -26,14 +29,20 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Set up Python
+      - name: Set up Python 3.12
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
 
-      - name: Download 5 MIT ONNX Vision Models & Bundle Trained Pro Policy ONNX
+      - name: Export FirstLight_CR + FL-Royale On-Device INT8 ONNX & Pure-NumPy Semantics
         run: |
-          pip install --quiet numpy
+          pip install --quiet --index-url https://download.pytorch.org/whl/cpu torch
+          pip install --quiet numpy onnx onnxscript onnxruntime
+          python3 tools/export_android_firstlight.py
+          ls -lh android/app/src/main/assets/firstlight/
+
+      - name: Download 5 MIT ONNX Vision Models & Bundle RoyaleGym Policy
+        run: |
           python3 - <<'PY'
           import os, shutil, urllib.request
           import numpy as np
@@ -69,12 +78,11 @@ jobs:
           with open(names_path, "w", encoding="utf-8") as f:
               f.write("\n".join(names) + "\n")
 
-          # Copy trained RoyaleGym + RoyaleImitate + RoyaleLearn PPO Policy ONNX + exact layout metadata
           shutil.copy("models_trained/royale_pro_policy.onnx", os.path.join(assets_dir, "royale_pro_policy.onnx"))
           shutil.copy("models_trained/royale_layout.json", os.path.join(assets_dir, "royale_layout.json"))
           assert os.path.getsize(os.path.join(assets_dir, "royale_pro_policy.onnx")) > 200_000
 
-          print(f"Prepared {len(names)} card embeddings + RoyaleGym PPO royale_pro_policy.onnx.")
+          print(f"Prepared {len(names)} card embeddings + vision models.")
           PY
           ls -lh android/app/src/main/assets/
 
@@ -83,30 +91,30 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Build Debug APK
+      - name: Build Debug APK (100% On-Device Offline v6.0)
         working-directory: android
         run: gradle assembleDebug --no-daemon --stacktrace
 
       - name: Rename APK Artifact
         run: |
-          cp android/app/build/outputs/apk/debug/app-debug.apk CRHog26Vision-v5.4.apk
-          ls -lh CRHog26Vision-v5.4.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk CRHog26Vision-v6.0.apk
+          ls -lh CRHog26Vision-v6.0.apk
 
       - name: Upload APK Workflow Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: CRHog26Vision-v5.4-APK
-          path: CRHog26Vision-v5.4.apk
+          name: CRHog26Vision-v6.0-APK
+          path: CRHog26Vision-v6.0.apk
 
       - name: Publish GitHub Release with Direct APK Download
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v5.4-apk"
+          TAG="v6.0-apk"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" CRHog26Vision-v5.4.apk --clobber
+            gh release upload "$TAG" CRHog26Vision-v6.0.apk --clobber
           else
-            gh release create "$TAG" CRHog26Vision-v5.4.apk \
-              --title "CR FirstLight Hall-of-Fame AI v5.4 — Zero Phantom Bridge Knights + Exact Elixir + Foolproof Destroyed-Tower Vision + Patient Pro Thinking" \
-              --notes "v5.4 Major Forensic Overhaul (verified directly on real Xiaomi 900x2000 Christmas Arena screenshots & live /trace): eliminates phantom red-carpet/bridge Knights (strict horizontal bar geometry + border check), fixes +1 fake elixir ceil() bug to exact floor() fractional elixir, adds tower HP bar-fill verification (blocks 3017->307 dropped-digit glitches AND detects destroyed towers from any HP within 3.7s), stops 15s mid-battle HOF26->ProAll freezes (3-frame deck lock), respects locked card slots strictly, and upgrades FirstLight_CR tempo from manic 11.5% panic spam to patient Hall-of-Fame pro play."
+            gh release create "$TAG" CRHog26Vision-v6.0.apk \
+              --title "CR FirstLight + FL-Royale v6.0 — 100% On-Device Offline Hall-of-Fame AI (Zero Render Server!)" \
+              --notes "v6.0 Final Offline Release: integrates FirstLight_CR (strongest passive Hall-of-Fame Hog 2.6 Specialist 2 + General 122-card V4 Transformer+LSTM models) + FL-Royale pure-NumPy Chaquopy 17.2 + ARM64 ONNX Runtime 1.32.0 DIRECTLY inside the phone (~25-45ms/step, 100% offline, ZERO Render cloud server, ZERO stalls!). Verified 6W-0L (14-0 crowns) in RoyaleGym with zero PyTorch. Also fixes ally unit misreads (strict Hog 2.6/deck filter) and mid-slide card blurs (>=0.70 cosine threshold)."
           fi

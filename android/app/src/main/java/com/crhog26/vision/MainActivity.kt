@@ -49,7 +49,7 @@ class MainActivity : AppCompatActivity() {
                 putExtra(BotService.EXTRA_DATA, result.data)
             }
             ContextCompat.startForegroundService(this, svcIntent)
-            Toast.makeText(this, "تم تشغيل FirstLight HOF v5.4! افتح كلاش رويال الآن", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "تم تشغيل FirstLight v6.0 المحلي 100%! افتح كلاش رويال الآن", Toast.LENGTH_LONG).show()
             refreshStatuses()
             openClashRoyaleIfInstalled()
         } else {
@@ -67,8 +67,8 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(buildUi())
         refreshStatuses()
-        // Pre-warm the free FirstLight_CR Hall-of-Fame server immediately so it's hot before match 1!
-        FirstLightCloudBrain.warmUpAsync {
+        // Preload 100% offline FirstLight_CR + FL-Royale neural engine directly on the phone!
+        FirstLightOnDeviceBrain.initAsync(this) {
             runOnUiThread { refreshStatuses() }
         }
     }
@@ -76,8 +76,8 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         refreshStatuses()
-        if (!FirstLightCloudBrain.isFastServer()) {
-            FirstLightCloudBrain.warmUpAsync(force = true) {
+        if (!FirstLightOnDeviceBrain.isReady) {
+            FirstLightOnDeviceBrain.initAsync(this) {
                 runOnUiThread { refreshStatuses() }
             }
         }
@@ -113,14 +113,14 @@ class MainActivity : AppCompatActivity() {
 
         // Header
         val titleTv = TextView(this).apply {
-            text = "CR FirstLight HOF AI v5.4 👑"
+            text = "CR FirstLight + FL-Royale v6.0 ⚡👑"
             setTextColor(Color.parseColor("#F8FAFC"))
-            textSize = 23f
+            textSize = 22f
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
         }
         val subTv = TextView(this).apply {
-            text = "رؤية حاسوبية محلية 25 FPS (5 نماذج ONNX) + عقل FirstLight_CR قاعة المشاهير (12.68M معامل + ذاكرة LSTM 512 — يتقن Hog 2.6 وجميع الـ 122 بطاقة!)"
+            text = "مدمج 100% داخل الهاتف (بدون خادم Render! بدون إنترنت!) — عقل FirstLight_CR (Hog 2.6 Specialist 2 + جميع الـ 122 بطاقة) بمحرك FL-Royale ONNX + رؤية محلية 25 FPS!"
             setTextColor(Color.parseColor("#94A3B8"))
             textSize = 12.5f
             gravity = Gravity.CENTER
@@ -225,18 +225,18 @@ class MainActivity : AppCompatActivity() {
         }
 
         badgeServer = addStepCard(
-            "4) عقل FirstLight_CR قاعة المشاهير (مجاني 100%)",
-            "يستيقظ الخادم السحابي المجاني تلقائياً خلال ثوانٍ ليمنح البوت ذكاء 12.68M معامل (HOF26 لـ Hog 2.6 + ProAll لجميع الـ 122 بطاقة) بدون إرسال أي صور — وفقط 600 بايت بيانات!",
-            "فحص / إيقاظ خادم FirstLight الآن"
+            "4) عقل FirstLight_CR + FL-Royale مدمج 100% محلياً (بدون خادم!)",
+            "تم دمج أقوى نموذج قاعة مشاهير Hog 2.6 Specialist 2 + نموذج جميع الـ 122 بطاقة مباشرة داخل جهازك بسرعة ~30ms — لا حاجة لـ Render ولا أي خادم خارجي!",
+            "تجهيز / فحص العقل المحلي الآن"
         ) {
-            Toast.makeText(this, "جاري فحص خادم FirstLight...", Toast.LENGTH_SHORT).show()
-            FirstLightCloudBrain.warmUpAsync(force = true) { ok ->
+            Toast.makeText(this, "جاري تجهيز عقل FirstLight المحلي داخل الهاتف...", Toast.LENGTH_SHORT).show()
+            FirstLightOnDeviceBrain.initAsync(this) { ok ->
                 runOnUiThread {
                     refreshStatuses()
-                    val msg = when {
-                        FirstLightCloudBrain.isFastServer() -> "خادم FirstLight السريع جاهز 100% ⚡👑"
-                        ok -> "الخادم يعمل بنسخة قديمة 5.0 (بطيئة!) — اضغط Manual Deploy في Render!"
-                        else -> "الخادم يستيقظ الآن (انتظر 30 ثانية واضغط فحص)"
+                    val msg = if (ok) {
+                        "عقل FirstLight المحلي جاهز 100% ⚡👑 (${FirstLightOnDeviceBrain.lastInferMs}ms)"
+                    } else {
+                        "جاري التحميل... ${FirstLightOnDeviceBrain.loadError.take(40)}"
                     }
                     Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
                 }
@@ -260,7 +260,7 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         val lTitle = TextView(this).apply {
-            text = "5) تشغيل محرك FirstLight HOF v5.4"
+            text = "5) تشغيل محرك FirstLight v6.0 المحلي ⚡"
             setTextColor(Color.parseColor("#38BDF8"))
             textSize = 16f
             typeface = Typeface.DEFAULT_BOLD
@@ -278,14 +278,14 @@ class MainActivity : AppCompatActivity() {
         lTop.addView(badgeEngine)
 
         val lDesc = TextView(this).apply {
-            text = "اختر (الشاشة بالكامل / Entire screen) ثم افتح كلاش رويال واضغط Start من الشريط العائم. يكتشف البوت تشكيلتك تلقائياً (HOF26 لـ Hog 2.6 أو ProAll لأي تشكيلة أخرى!)."
+            text = "اختر (الشاشة بالكامل / Entire screen) ثم افتح كلاش رويال واضغط Start من الشريط العائم. يكتشف البوت تشكيلتك تلقائياً (HOF26 Specialist 2 لـ Hog 2.6 أو ProAll لأي تشكيلة أخرى!)."
             setTextColor(Color.parseColor("#E2E8F0"))
             textSize = 12.5f
             setPadding(0, 6.dp(), 0, 12.dp())
         }
 
         btnStartBot = Button(this).apply {
-            text = "تشغيل البوت الآن (FirstLight HOF v5.4 + رؤية 25 FPS) 👑"
+            text = "تشغيل البوت الآن (FirstLight v6.0 محلي 100% ⚡👑)"
             setTextColor(Color.WHITE)
             textSize = 14.5f
             typeface = Typeface.DEFAULT_BOLD
@@ -333,7 +333,7 @@ class MainActivity : AppCompatActivity() {
 
         // Footer note
         val noteTv = TextView(this).apply {
-            text = "يدعم تشكيلة Hog 2.6 بنموذج قاعة المشاهير (HOF26) وجميع الـ 122 بطاقة وأي تشكيلة أخرى بنموذج ProAll تلقائياً.\nتنبيه: يُفضّل التجربة على حساب تجريبي أو معارك ودية."
+            text = "يعمل 100% محلياً داخل الهاتف بدون خوادم! يدعم تشكيلة Hog 2.6 بنموذج قاعة المشاهير Specialist 2 وجميع الـ 122 بطاقة تلقائياً.\nتنبيه: يُفضّل التجربة على حساب تجريبي أو معارك ودية."
             setTextColor(Color.parseColor("#64748B"))
             textSize = 11.5f
             gravity = Gravity.CENTER
@@ -386,13 +386,13 @@ class MainActivity : AppCompatActivity() {
         } else {
             true
         }
-        val srvOk = FirstLightCloudBrain.isFastServer()
+        val brainOk = FirstLightOnDeviceBrain.isReady
         val running = BotService.isRunningService
 
         setBadge(badgeOverlay, overlayOk)
         setBadge(badgeAccess, accessOk)
         setBadge(badgeNotif, notifOk)
-        setBadge(badgeServer, srvOk, okText = FirstLightCloudBrain.statusLabel(), failText = FirstLightCloudBrain.statusLabel())
+        setBadge(badgeServer, brainOk, okText = FirstLightOnDeviceBrain.statusLabel(), failText = FirstLightOnDeviceBrain.statusLabel())
         setBadge(badgeEngine, running, okText = "يعمل ✓", failText = "متوقف")
         btnStopBot.visibility = if (running) View.VISIBLE else View.GONE
     }
