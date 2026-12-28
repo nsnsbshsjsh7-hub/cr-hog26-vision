@@ -80,7 +80,7 @@ object FirstLightCloudBrain {
     private var lastProbeMs = 0L
 
     fun isFastServer(): Boolean =
-        isOnline && (serverVersion.startsWith("5.1") || serverVersion.startsWith("5.2") || serverVersion.startsWith("5.3") || serverVersion >= "5.1")
+        isOnline && (serverVersion.startsWith("5.1") || serverVersion.startsWith("5.2") || serverVersion.startsWith("5.3") || serverVersion.startsWith("5.4") || serverVersion >= "5.1")
 
     fun statusLabel(): String = when {
         isFastServer() -> "سريع ⚡ ($serverVersion)"
@@ -187,7 +187,7 @@ object FirstLightCloudBrain {
             val root = JSONObject()
             root.put("sid", sid)
             root.put("tick", tick)
-            root.put("el", (st.effectiveElixir * 10f).toInt() / 10.0)
+            root.put("el", (st.effectiveElixir * 100f).toInt() / 100.0)
             root.put("next", st.nextCard)
             root.put("mode", mode)
 

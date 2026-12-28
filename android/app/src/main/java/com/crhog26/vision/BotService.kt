@@ -239,7 +239,7 @@ class BotService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val ch = NotificationChannel(
                 NOTIF_CHANNEL_ID,
-                "CR FirstLight HOF AI v5.3",
+                "CR FirstLight HOF AI v5.4",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
                 description = "On-Device 25-FPS Vision + FirstLight_CR Hall-of-Fame 12.68M Neural Brain"
@@ -263,7 +263,7 @@ class BotService : Service() {
 
         val notif: Notification = NotificationCompat.Builder(this, NOTIF_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_fg)
-            .setContentTitle("CR FirstLight HOF AI v5.3 👑")
+            .setContentTitle("CR FirstLight HOF AI v5.4 👑")
             .setContentText("رؤية محلية 25 FPS + عقل FirstLight قاعة المشاهير (12.68M)")
             .setOngoing(true)
             .setContentIntent(openIntent)
@@ -415,13 +415,13 @@ class BotService : Service() {
 
         // Thread 1: Ultra-Fast 25-FPS Local Reflex, Guardrails, & Tap Executor
         reflexJob = serviceScope.launch(reflexDispatcher) {
-            updateHud("تحميل رؤية FirstLight v5.3...", "5 نماذج ONNX محلية + ربط HOF Brain")
+            updateHud("تحميل رؤية FirstLight v5.4...", "5 نماذج ONNX محلية + ربط HOF Brain")
             try {
                 if (visionEngine == null) visionEngine = VisionEngine(applicationContext)
                 modelsReady = true
                 val ep = if (visionEngine?.xnnpackActive == true) "XNN⚡" else "CPU"
                 val srv = if (FirstLightCloudBrain.isFastServer()) "HOF⚡" else "Wake..."
-                updateHud("v5.3 FirstLight جاهز ($ep | $srv)", "افتح كلاش رويال واضغط Start")
+                updateHud("v5.4 FirstLight جاهز ($ep | $srv)", "افتح كلاش رويال واضغط Start")
             } catch (e: Throwable) {
                 updateHud("خطأ تحميل الرؤية", e.message?.take(42) ?: "Error")
                 return@launch
@@ -526,12 +526,14 @@ class BotService : Service() {
                                 val liveCard = st.hand.getOrNull(dec.slot) ?: "blank"
                                 val cardMatches = dec.card.isEmpty() ||
                                     CardDb.normalize(liveCard) == CardDb.normalize(dec.card)
-                                val slotLocked = (dec.slot == lastPlayedSlot && dtPlay < 0.95)
+                                val slotLocked = (dec.slot == lastPlayedSlot && dtPlay < 1.10)
                                 val spec = CardDb.get(liveCard)
+                                val slotReady = (st.ready.getOrNull(dec.slot) == true) || (st.elixir >= spec.elixir + 1)
                                 val canPay = liveCard != "blank" &&
                                     cardMatches &&
                                     !slotLocked &&
-                                    (st.effectiveElixir + 0.25f >= spec.elixir)
+                                    slotReady &&
+                                    (st.effectiveElixir >= spec.elixir.toFloat() - 0.02f)
                                 if (canPay) {
                                     val (px, py) = GameConstants.tileToScreenPct(dec.tx, dec.ty, st.tall)
                                     val pPct = (dec.actProb * 100f).toInt()
@@ -554,10 +556,10 @@ class BotService : Service() {
                             } else if (
                                 cloudAlive &&
                                 tactAct.action == "play" &&
-                                tactAct.score >= 9.6f &&
-                                enemies.any { it.y <= 10.8f } &&
-                                dtPlay >= 1.15 &&
-                                (nowMs - lastCloudPlayMs) >= 1300L
+                                tactAct.score >= 10.2f &&
+                                enemies.any { it.y <= 9.8f } &&
+                                dtPlay >= 1.25 &&
+                                (nowMs - lastCloudPlayMs) >= 1500L
                             ) {
                                 // <4ms Hybrid Emergency Reflex: catches deep bridge rushes (Hog/Balloon/Prince) while cloud RTT is in flight!
                                 chosenAction = tactAct.copy(reason = "⚡${tactAct.reason}")
@@ -581,7 +583,7 @@ class BotService : Service() {
                     }
                     updateHud(
                         line1,
-                        "[$handStr] N:$nextStr En:${enemies.size} HP:${st.enemyHp[0]}/${st.enemyHp[1]}"
+                        "[$handStr] N:$nextStr E:${enemies.size} A:${allies.size} T:${st.enemyHp[0]}/${st.enemyHp[1]}"
                     )
 
                     if (chosenAction != null && chosenAction.action == "play" && chosenAction.slot in 0..3) {
@@ -609,13 +611,17 @@ class BotService : Service() {
                             debugOverlay?.noteTap(targetX, targetY, GameConstants.shortCardName(chosenAction.card))
                         }
 
-                        BotAccessibilityService.instance?.tapCardAndDeploy(cardX, cardY, targetX, targetY)
-                        ve.noteCardPlayed(chosenAction.slot, CardDb.cost(chosenAction.card))
+                        val okTap = BotAccessibilityService.instance?.tapCardAndDeploy(cardX, cardY, targetX, targetY) ?: false
                         val deployedMs = SystemClock.elapsedRealtime()
-                        lastPlaySec = deployedMs / 1000.0
-                        lastPlayedSlot = chosenAction.slot
-                        lastPlayedSlotVolatile = chosenAction.slot
-                        lastPlayElapsedMsVolatile = deployedMs
+                        if (okTap) {
+                            ve.noteCardPlayed(chosenAction.slot, CardDb.cost(chosenAction.card))
+                            lastPlaySec = deployedMs / 1000.0
+                            lastPlayedSlot = chosenAction.slot
+                            lastPlayedSlotVolatile = chosenAction.slot
+                            lastPlayElapsedMsVolatile = deployedMs
+                        } else {
+                            lastPlaySec = deployedMs / 1000.0 - 0.30
+                        }
                         delay(55L)
                     } else {
                         delay(if (closeEnemies.isNotEmpty()) 18L else 32L)
@@ -714,7 +720,7 @@ class BotService : Service() {
             }
 
             val statusTv = TextView(this).apply {
-                text = "CR FirstLight HOF AI v5.3..."
+                text = "CR FirstLight HOF AI v5.4..."
                 setTextColor(Color.WHITE)
                 textSize = 10.0f
                 typeface = Typeface.DEFAULT_BOLD

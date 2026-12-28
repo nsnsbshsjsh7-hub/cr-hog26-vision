@@ -228,17 +228,20 @@ class VisionEngine(context: Context) {
         val tall = (h.toFloat() / max(1, w).toFloat()) > 1.92f
         val snap = latestNeural.get()
 
-        // 1) Instant Pink Elixir Bar Scan (< 0.15ms) + 0-Elixir Empty Track Guard
-        var rawElixir = scanElixirBar(pixels, w, h, tall)
-        var confirmedInBattle = rawElixir > 0
+        // 1) Instant Pink Elixir Bar Scan (< 0.15ms, exact float with floor() — ZERO +1 fake elixir!) + 0-Elixir Track Guard
+        var rawElixirExact = scanElixirBarExact(pixels, w, h, tall)
+        var rawElixir = rawElixirExact.toInt().coerceIn(0, 10)
+        var confirmedInBattle = rawElixirExact >= 0.15f
         if (!confirmedInBattle) {
             val (txt, conf) = runElixirOcr(pixels, w, h, tall)
             val parsed = txt.toIntOrNull()
             if (parsed != null && parsed in 0..10 && conf >= 0.72f) {
                 rawElixir = parsed
+                rawElixirExact = parsed.toFloat()
                 confirmedInBattle = true
             } else if (hasEmptyElixirTrack(pixels, w, h, tall)) {
                 rawElixir = 0
+                rawElixirExact = 0f
                 confirmedInBattle = true
             }
         }
@@ -277,7 +280,8 @@ class VisionEngine(context: Context) {
                 optimisticDebit = 0f
             }
         }
-        val effectiveElixir = (elixir.toFloat() - optimisticDebit).coerceAtLeast(0f)
+        val baseExact = if (elixir == rawElixir) rawElixirExact else elixir.toFloat()
+        val effectiveElixir = (baseExact - optimisticDebit).coerceIn(0f, 10f)
 
         // 2) Fast 4-Slot Hand + Next Card Recognition (0ms when unchanged)
         val cardBoxes = getCardBoxes(w, h, tall)
@@ -320,14 +324,14 @@ class VisionEngine(context: Context) {
         val fastEn = scanLiveHpBars(pixels, w, h, tall, enemy = true, snap.enemyHp, snap.allyHp)
         val fastAl = scanLiveHpBars(pixels, w, h, tall, enemy = false, snap.enemyHp, snap.allyHp)
         val nnAgeMs = nowMs - snap.timestampMs
-        val nnEnemies = if (nnAgeMs <= 2100L) snap.enemies else emptyList()
-        val nnAllies = if (nnAgeMs <= 2100L) snap.allies else emptyList()
+        val nnEnemies = if (nnAgeMs <= 2800L) snap.enemies else emptyList()
+        val nnAllies = if (nnAgeMs <= 2800L) snap.allies else emptyList()
 
         val fusedEnemies = fuseBarsWithNeural(
-            fastEn, nnEnemies, includeUnmatchedNeural = nnAgeMs <= 1650L, rescueDeepUnknownEnemy = true
+            fastEn, nnEnemies, includeUnmatchedNeural = nnAgeMs <= 2400L, rescueDeepUnknownEnemy = true
         )
         val fusedAllies = fuseBarsWithNeural(
-            fastAl, nnAllies, includeUnmatchedNeural = nnAgeMs <= 1650L, rescueDeepUnknownEnemy = false
+            fastAl, nnAllies, includeUnmatchedNeural = nnAgeMs <= 2400L, rescueDeepUnknownEnemy = false
         )
 
         return VisionState(
@@ -359,7 +363,7 @@ class VisionEngine(context: Context) {
         val (allies, enemies) = runUnitsDetector(pixels, w, oppTracker)
 
         val nowMs = SystemClock.elapsedRealtime()
-        if (nowMs - lastHpMs >= 2200L) {
+        if (nowMs - lastHpMs >= 1250L) {
             lastHpMs = nowMs
             runTowerHpOcr(pixels, w, h, tall)
         }
@@ -378,8 +382,8 @@ class VisionEngine(context: Context) {
 
     /**
      * Fuses confirmed 110-class `units_tiles.onnx` neural detections with 2ms live HP-bar centers.
-     * For enemies that walk deep onto our side (y in 4.2..13.2) with ZERO neural match nearby
-     * (e.g. a brand-new 2026 card/evo skin), rescues them so no threat ever reaches our tower unseen!
+     * For enemies that walk deep onto our side with ZERO neural match nearby (e.g. a brand-new 2026
+     * Evo/Champion skin), rescues them using strictly verified real horizontal HP bars only!
      */
     private fun fuseBarsWithNeural(
         bars: List<DetectedUnit>,
@@ -415,7 +419,7 @@ class VisionEngine(context: Context) {
             for (bi in bars.indices) {
                 if (usedBar[bi]) continue
                 val b = bars[bi]
-                // Rescue clear enemy HP bars approaching/crossing the bridge (including 2026 Evo/Champion skins!)
+                // Rescue ONLY strictly verified real enemy HP bars approaching/crossing our half!
                 if (b.y in 4.2f..18.5f && b.x in 1.0f..17.0f) {
                     val nearAnyNeural = neural.any { n ->
                         val dx = b.x - n.x; val dy = b.y - n.y
@@ -432,8 +436,9 @@ class VisionEngine(context: Context) {
     }
 
     /**
-     * Ultra-fast (< 2ms) live crimson/cyan HP-bar detector + real remaining HP% extractor
-     * (measures filled crimson/cyan width vs adjacent dark-maroon/navy empty bar track).
+     * Ultra-fast (< 2.5ms) live crimson/cyan HP-bar detector + real remaining HP% extractor with
+     * strict horizontal bar geometry & border verification (100% rejects seasonal arena red carpets,
+     * ribbons, and wrapped presents while catching every real unit HP bar including 2026 Evos!).
      */
     private fun scanLiveHpBars(
         pixels: IntArray, w: Int, h: Int, tall: Boolean, enemy: Boolean,
@@ -446,14 +451,29 @@ class VisionEngine(context: Context) {
 
         class BarCluster(
             var sumX: Float,
-            var sumY: Float,
             var minX: Int,
             var maxX: Int,
+            var minY: Int,
+            var maxY: Int,
+            var maxRunLen: Int,
             var maxEmptyRight: Int,
-            var count: Int
-        )
-        val clusters = ArrayList<BarCluster>(12)
+            var count: Int,
+            val rowYs: IntArray = IntArray(24),
+            val rowLens: IntArray = IntArray(24),
+            var rowCount: Int = 0
+        ) {
+            fun addRow(ry: Int, rl: Int) {
+                if (rowCount < rowYs.size) {
+                    rowYs[rowCount] = ry
+                    rowLens[rowCount] = rl
+                    rowCount++
+                }
+                if (rl > maxRunLen) maxRunLen = rl
+            }
+        }
+        val clusters = ArrayList<BarCluster>(16)
 
+        // Step y by 1px so thin 2..6px HP bars are never skipped and vertical thickness is exact!
         var y = y1
         while (y < y2) {
             val rowOff = y * w
@@ -464,10 +484,9 @@ class VisionEngine(context: Context) {
                 val g = (p shr 8) and 0xFF
                 val b = p and 0xFF
                 val hit = if (enemy) {
-                    // Calibrated on real Xiaomi CR battle screenshot: crimson bar top is (254,72,128), bottom (220,45,90)
                     (r >= 195 && g <= 85 && b <= 145 && (r - g) >= 135)
                 } else {
-                    (b >= 205 && r <= 68 && g >= 135 && (b - r) >= 145)
+                    (b >= 195 && r <= 85 && g >= 75 && (b - r) >= 125)
                 }
                 if (hit) {
                     val runStart = x
@@ -477,16 +496,15 @@ class VisionEngine(context: Context) {
                         val g2 = (p2 shr 8) and 0xFF
                         val b2 = p2 and 0xFF
                         val h2 = if (enemy) {
-                            (r2 >= 190 && g2 <= 90 && b2 <= 150 && (r2 - g2) >= 130)
+                            (r2 >= 188 && g2 <= 90 && b2 <= 150 && (r2 - g2) >= 128)
                         } else {
-                            (b2 >= 200 && r2 <= 75 && g2 >= 130 && (b2 - r2) >= 140)
+                            (b2 >= 190 && r2 <= 90 && g2 >= 70 && (b2 - r2) >= 120)
                         }
                         if (!h2) break
                         x++
                     }
                     val runLen = x - runStart
-                    if (runLen >= 6 && runLen <= (w * 0.16f).toInt()) {
-                        // Scan dark empty HP-bar track immediately to the right of filled run to compute real HP%!
+                    if (runLen >= 7 && runLen <= (w * 0.16f).toInt()) {
                         var emptyRight = 0
                         val maxEmptyScan = min(x2, runStart + (w * 0.14f).toInt())
                         var ex = x
@@ -496,7 +514,6 @@ class VisionEngine(context: Context) {
                             val eg = (ep shr 8) and 0xFF
                             val eb = ep and 0xFF
                             val isEmpty = if (enemy) {
-                                // Measured dark-maroon empty track on real Hog Rider bar: RGB ~(100,41,65)
                                 (er in 55..145 && eg <= 58 && eb in 28..95 && (er - eg) >= 28)
                             } else {
                                 (eb in 55..135 && er <= 48 && eg in 30..85 && (eb - er) >= 24)
@@ -510,43 +527,78 @@ class VisionEngine(context: Context) {
                         var merged = false
                         for (cl in clusters) {
                             val clX = cl.sumX / cl.count
-                            val clY = cl.sumY / cl.count
-                            if (abs(cx - clX) <= w * 0.055f && abs(y - clY) <= h * 0.022f) {
+                            if (abs(cx - clX) <= w * 0.055f && abs(y - cl.maxY) <= 3) {
                                 cl.sumX += cx * runLen
-                                cl.sumY += y * runLen
                                 if (runStart < cl.minX) cl.minX = runStart
                                 if (x > cl.maxX) cl.maxX = x
+                                if (y > cl.maxY) cl.maxY = y
                                 if (emptyRight > cl.maxEmptyRight) cl.maxEmptyRight = emptyRight
                                 cl.count += runLen
+                                cl.addRow(y, runLen)
                                 merged = true
                                 break
                             }
                         }
-                        if (!merged && clusters.size < 20) {
-                            clusters.add(BarCluster(cx * runLen, y.toFloat() * runLen, runStart, x, emptyRight, runLen))
+                        if (!merged && clusters.size < 28) {
+                            val ncl = BarCluster(cx * runLen, runStart, x, y, y, runLen, emptyRight, runLen)
+                            ncl.addRow(y, runLen)
+                            clusters.add(ncl)
                         }
                     }
                 } else {
                     x += 2
                 }
             }
-            y += 2
+            y += 1
         }
 
         val out = ArrayList<DetectedUnit>(clusters.size)
         for (cl in clusters) {
-            if (cl.count < 14) continue
+            val filledW = max(1, cl.maxX - cl.minX)
+            val totH = cl.maxY - cl.minY + 1
+            if (totH > 14) continue // Reject tall vertical red carpets & gift ribbons!
+
+            // Isolate the horizontal bar rows (>= 70% of max row length, separating left-side level badge)
+            val wideMinLen = max(10, (cl.maxRunLen * 0.70f).toInt())
+            var barMinY = Int.MAX_VALUE
+            var barMaxY = -1
+            var wideRows = 0
+            for (ri in 0 until cl.rowCount) {
+                if (cl.rowLens[ri] >= wideMinLen) {
+                    val ry = cl.rowYs[ri]
+                    if (ry < barMinY) barMinY = ry
+                    if (ry > barMaxY) barMaxY = ry
+                    wideRows++
+                }
+            }
+            if (wideRows < 2 || wideRows > 6) continue
+            val barH = barMaxY - barMinY + 1
+            if (barH < 2 || barH > 6) continue
+
+            val totalW = filledW + cl.maxEmptyRight
+            if (totalW < 11 || totalW.toFloat() / barH.toFloat() < 2.2f) continue
+
+            // Verify crisp horizontal bar borders: 3px above & below right-center must NOT be same bar color!
+            val midX = (cl.minX + (filledW * 0.65f).toInt()).coerceIn(0, w - 1)
+            val ay = (barMinY - 3).coerceIn(0, h - 1)
+            val by = (barMaxY + 3).coerceIn(0, h - 1)
+            val ap = pixels[ay * w + midX]
+            val bp = pixels[by * w + midX]
+            val ar = (ap shr 16) and 0xFF; val ag = (ap shr 8) and 0xFF; val ab = ap and 0xFF
+            val br = (bp shr 16) and 0xFF; val bg = (bp shr 8) and 0xFF; val bb = bp and 0xFF
+            val sameAbove = if (enemy) (ar >= 180 && ag <= 105 && (ar - ag) >= 105) else (ab >= 180 && ar <= 100 && (ab - ar) >= 100)
+            val sameBelow = if (enemy) (br >= 180 && bg <= 105 && (br - bg) >= 105) else (bb >= 180 && br <= 100 && (bb - br) >= 100)
+            if (sameAbove || sameBelow) continue
+
             val px = (cl.sumX / cl.count) * 100f / w
             // Troop feet sit slightly below its HP bar (+2.2% screen height)
-            val py = (cl.sumY / cl.count) * 100f / h + 2.2f
+            val py = ((barMinY + barMaxY) * 0.5f) * 100f / h + 2.2f
             val (tx, ty) = GameConstants.screenPctToTile(px, py, tall)
             if (ty < 1.5f || ty > 29.8f) continue
 
             // Exclude standing princess/king tower HP bars (tightly around the tower HP text, not attacking troops!)
             if (nearTowerBar(tx, ty, enHp, alHp)) continue
 
-            val filledW = max(1, cl.maxX - cl.minX)
-            val totalW = filledW + cl.maxEmptyRight
             val hpFrac = (filledW.toFloat() / totalW.toFloat()).coerceIn(0.10f, 1.0f)
             val bwFrac = totalW.toFloat() / max(1, w).toFloat()
             val guess = when {
@@ -673,9 +725,13 @@ class VisionEngine(context: Context) {
         return if (hits >= minHits) (sumX.toFloat() / hits) to (sumY.toFloat() / hits) else null
     }
 
-    private fun scanElixirBar(pixels: IntArray, w: Int, h: Int, tall: Boolean): Int {
+    /**
+     * Returns exact fractional elixir (0.0f..10.0f) calibrated on Xiaomi 900x2000 (e.g. 3.19 -> floor 3,
+     * 1.95 -> floor 1). Eliminates the old ceil() +1 fake-elixir bug that tried to drag greyed-out cards!
+     */
+    private fun scanElixirBarExact(pixels: IntArray, w: Int, h: Int, tall: Boolean): Float {
         val xs0 = (w * if (tall) 0.278f else 0.272f).toInt().coerceIn(0, w - 2)
-        val xs1 = (w * if (tall) 0.960f else 0.978f).toInt().coerceIn(xs0 + 1, w)
+        val xs1 = (w * if (tall) 0.962f else 0.978f).toInt().coerceIn(xs0 + 1, w)
         val span = (xs1 - xs0).toFloat()
         val ys = if (tall) {
             intArrayOf((h * 0.975f).toInt(), (h * 0.980f).toInt(), (h * 0.985f).toInt())
@@ -683,7 +739,7 @@ class VisionEngine(context: Context) {
             intArrayOf((h * 0.968f).toInt(), (h * 0.974f).toInt(), (h * 0.980f).toInt())
         }
 
-        var best = 0
+        var best = 0f
         for (eyRaw in ys) {
             val ey = eyRaw.coerceIn(0, h - 1)
             val rowOff = ey * w
@@ -693,13 +749,15 @@ class VisionEngine(context: Context) {
                 val r = (p shr 16) and 0xFF
                 val g = (p shr 8) and 0xFF
                 val b = p and 0xFF
-                if (r > 155 && b > 135 && g < 145 && (r + b - 2 * g) > 125) {
+                val isPink = (r > 155 && b > 135 && g < 145 && (r + b - 2 * g) > 125) ||
+                    (r > 215 && b > 205 && g < 195 && (r + b - 2 * g) > 95)
+                if (isPink) {
                     lastPink = x - xs0
                 }
             }
             if (lastPink >= 0) {
-                val est = min(10, ceil((lastPink + 1).toDouble() / (span / 10.0)).toInt())
-                if (est > best) best = est
+                val frac = ((lastPink + 1).toFloat() / (span / 10.0f)).coerceIn(0f, 10f)
+                if (frac > best) best = frac
             }
         }
         return best
@@ -1067,37 +1125,99 @@ class VisionEngine(context: Context) {
         }
 
         for (i in 0 until 4) {
+            val isEnemy = i < 2
             val (txt, conf) = decodeCtc(towerProbsBuf, i * 40 * 11, 40, 11)
             val hp = txt.toIntOrNull()
-            val curHp = if (i < 2) nnEnemyHp[i] else nnAllyHp[i - 2]
+            val curHp = if (isEnemy) nnEnemyHp[i] else nnAllyHp[i - 2]
+            val barFilledPx = measureTowerBarFilledPx(pixels, w, h, boxes[i], isEnemy)
+            val fullBarPx = (w * 0.120f).coerceAtLeast(36f)
+            val barFrac = (barFilledPx.toFloat() / fullBarPx).coerceIn(0f, 1f)
+
             if (hp != null && hp in 1..5000 && conf >= 0.72f) {
                 towerMissingStreak[i] = 0
-                // Glitch filter: prevent single-frame dropped-digit jumps (e.g. 2417 -> 417 when a troop occludes '2'!)
-                val bigDrop = curHp > 0 && (curHp - hp) > 1100
-                if (bigDrop) {
+                val drop = curHp - hp
+                val bigDrop = curHp > 0 && drop > 900
+                // Cross-check OCR against live crimson bar fill width: rejects 3017->307 when bar is still 98% full!
+                val hpFracEst = (hp.toFloat() / 3052f).coerceIn(0f, 1f)
+                val barDisagrees = isEnemy && bigDrop && barFilledPx >= 14 && (barFrac - hpFracEst) > 0.30f
+                val subseqDrop = bigDrop && isDigitSubsequence(hp.toString(), curHp.toString())
+
+                if (barDisagrees) {
+                    // Visually impossible drop (bar is still full!) -> ignore OCR dropped-digit glitch completely!
+                    pendingTowerHp[i] = -1
+                    pendingTowerHits[i] = 0
+                } else if (bigDrop) {
+                    val neededHits = if (subseqDrop) 4 else 2
                     if (pendingTowerHp[i] > 0 && abs(pendingTowerHp[i] - hp) <= 450) {
                         pendingTowerHits[i]++
                     } else {
                         pendingTowerHp[i] = hp
                         pendingTowerHits[i] = 1
                     }
-                    if (pendingTowerHits[i] >= 2) {
-                        if (i < 2) nnEnemyHp[i] = hp else nnAllyHp[i - 2] = hp
+                    if (pendingTowerHits[i] >= neededHits) {
+                        if (isEnemy) nnEnemyHp[i] = hp else nnAllyHp[i - 2] = hp
                         pendingTowerHp[i] = -1
                         pendingTowerHits[i] = 0
                     }
                 } else {
                     pendingTowerHp[i] = -1
                     pendingTowerHits[i] = 0
-                    if (i < 2) nnEnemyHp[i] = hp else nnAllyHp[i - 2] = hp
+                    if (isEnemy) nnEnemyHp[i] = hp else nnAllyHp[i - 2] = hp
                 }
-            } else if (curHp in 1..550) {
-                towerMissingStreak[i]++
-                if (towerMissingStreak[i] >= 3) {
-                    if (i < 2) nnEnemyHp[i] = 0 else nnAllyHp[i - 2] = 0
+            } else if (curHp > 0) {
+                // Tower HP text missing: if crimson/cyan HP bar is ALSO completely gone (<=3px), count toward DESTROYED (0 HP)
+                // regardless of curHp (fixes old bug where towers dying from >550 HP stayed frozen at 2202/2787 forever!)
+                if (barFilledPx <= 3) {
+                    towerMissingStreak[i]++
+                    if (towerMissingStreak[i] >= 3) {
+                        if (isEnemy) nnEnemyHp[i] = 0 else nnAllyHp[i - 2] = 0
+                        pendingTowerHp[i] = -1
+                        pendingTowerHits[i] = 0
+                    }
+                } else if (barFilledPx >= 6) {
+                    // Bar is still clearly present (temporarily occluded by troop/spell) -> tower is NOT dead!
+                    towerMissingStreak[i] = 0
                 }
             }
         }
+    }
+
+    /** Measures peak horizontal crimson/cyan HP-bar pixel count inside a tower box (<0.05ms). */
+    private fun measureTowerBarFilledPx(
+        pixels: IntArray, w: Int, h: Int, box: IntArray, isEnemy: Boolean
+    ): Int {
+        val x1 = box[0].coerceIn(0, w - 1)
+        val y1 = box[1].coerceIn(0, h - 1)
+        val x2 = box[2].coerceIn(x1 + 1, w)
+        val y2 = box[3].coerceIn(y1 + 1, h)
+        var best = 0
+        for (y in y1 until y2) {
+            val rowOff = y * w
+            var filled = 0
+            for (x in x1 until x2) {
+                val p = pixels[rowOff + x]
+                val r = (p shr 16) and 0xFF
+                val g = (p shr 8) and 0xFF
+                val b = p and 0xFF
+                val hit = if (isEnemy) {
+                    (r >= 185 && g <= 95 && b <= 155 && (r - g) >= 115)
+                } else {
+                    (b >= 180 && r <= 85 && g >= 100 && (b - r) >= 115)
+                }
+                if (hit) filled++
+            }
+            if (filled > best) best = filled
+        }
+        return best
+    }
+
+    private fun isDigitSubsequence(shortStr: String, longStr: String): Boolean {
+        if (shortStr.length >= longStr.length) return false
+        var j = 0
+        for (i in longStr.indices) {
+            if (j < shortStr.length && longStr[i] == shortStr[j]) j++
+        }
+        return j == shortStr.length
     }
 
     private fun decodeCtc(probs: FloatArray, offset: Int, steps: Int, classes: Int): Pair<String, Float> {

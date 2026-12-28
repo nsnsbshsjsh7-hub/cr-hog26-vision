@@ -11,6 +11,7 @@ class OpponentTracker {
 
     private val allyDeckCards = LinkedHashSet<String>()
     private val allyAllowedUnits = HashSet<String>()
+    private val allyCardObsCounts = HashMap<String, Int>()
 
     private val oppDeckCards = LinkedHashSet<String>()
     private val oppPlayHistory = ArrayList<String>()
@@ -32,6 +33,7 @@ class OpponentTracker {
     fun reset() {
         allyDeckCards.clear()
         allyAllowedUnits.clear()
+        allyCardObsCounts.clear()
         oppDeckCards.clear()
         oppPlayHistory.clear()
         oppSeenUnits.clear()
@@ -44,12 +46,14 @@ class OpponentTracker {
         lastHeavyDropUnit = ""
     }
 
-    /** Records cards seen in our 4 hand slots to sharpen ally unit classification. */
+    /** Records cards seen in our 4 hand slots (requires 3 frames to reject deal-animation blur!). */
     fun observeAllyHand(hand: List<String>) {
         for (c in hand) {
             if (c == "blank") continue
             val norm = CardDb.normalize(c)
-            if (allyDeckCards.size < 8 && allyDeckCards.add(norm)) {
+            val hits = (allyCardObsCounts[norm] ?: 0) + 1
+            allyCardObsCounts[norm] = hits
+            if (hits >= 3 && allyDeckCards.size < 8 && allyDeckCards.add(norm)) {
                 allyAllowedUnits.addAll(CardDb.unitsForCard(c))
             }
         }

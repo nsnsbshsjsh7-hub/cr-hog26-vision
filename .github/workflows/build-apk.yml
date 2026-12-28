@@ -89,24 +89,24 @@ jobs:
 
       - name: Rename APK Artifact
         run: |
-          cp android/app/build/outputs/apk/debug/app-debug.apk CRHog26Vision-v5.3.apk
-          ls -lh CRHog26Vision-v5.3.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk CRHog26Vision-v5.4.apk
+          ls -lh CRHog26Vision-v5.4.apk
 
       - name: Upload APK Workflow Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: CRHog26Vision-v5.3-APK
-          path: CRHog26Vision-v5.3.apk
+          name: CRHog26Vision-v5.4-APK
+          path: CRHog26Vision-v5.4.apk
 
       - name: Publish GitHub Release with Direct APK Download
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v5.3-apk"
+          TAG="v5.4-apk"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" CRHog26Vision-v5.3.apk --clobber
+            gh release upload "$TAG" CRHog26Vision-v5.4.apk --clobber
           else
-            gh release create "$TAG" CRHog26Vision-v5.3.apk \
-              --title "CR FirstLight Hall-of-Fame AI v5.3 — Tower-Attack Vision Fix + Real Troop HP% + Zero 0-Elixir Reset + High Tempo" \
-              --notes "v5.3 Forensic Vision & Tempo Breakthrough (from real battle screenshot + /trace): fixes ALLY_TOWER filter that deleted enemy Hog Riders attacking our towers, full-width arena crop (+9% Hog detection, zero false positives), real troop remaining HP% reading from HP-bar fill, 0-elixir empty-track detection (zero mid-battle LSTM wipes!), tower OCR dropped-digit glitch filter (2417->417), played-slot echo lock for instant combo chaining, auto-polling Render wake-up, and high-tempo GATE_THRESH=0.16."
+            gh release create "$TAG" CRHog26Vision-v5.4.apk \
+              --title "CR FirstLight Hall-of-Fame AI v5.4 — Zero Phantom Bridge Knights + Exact Elixir + Foolproof Destroyed-Tower Vision + Patient Pro Thinking" \
+              --notes "v5.4 Major Forensic Overhaul (verified directly on real Xiaomi 900x2000 Christmas Arena screenshots & live /trace): eliminates phantom red-carpet/bridge Knights (strict horizontal bar geometry + border check), fixes +1 fake elixir ceil() bug to exact floor() fractional elixir, adds tower HP bar-fill verification (blocks 3017->307 dropped-digit glitches AND detects destroyed towers from any HP within 3.7s), stops 15s mid-battle HOF26->ProAll freezes (3-frame deck lock), respects locked card slots strictly, and upgrades FirstLight_CR tempo from manic 11.5% panic spam to patient Hall-of-Fame pro play."
           fi

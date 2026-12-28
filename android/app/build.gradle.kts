@@ -11,8 +11,8 @@ android {
         applicationId = "com.crhog26.vision"
         minSdk = 26
         targetSdk = 34
-        versionCode = 8
-        versionName = "5.3"
+        versionCode = 9
+        versionName = "5.4"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")

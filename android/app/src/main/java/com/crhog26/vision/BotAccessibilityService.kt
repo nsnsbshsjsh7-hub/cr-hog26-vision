@@ -66,15 +66,16 @@ class BotAccessibilityService : AccessibilityService() {
         return try {
             val path = Path().apply {
                 moveTo(cardX, cardY)
-                // Brief upward pickup curve ensures Clash Royale grabs the card cleanly before flying to target
+                // Slight initial pickup lift ensures Clash Royale grabs the card cleanly before flying to target
+                lineTo(cardX, cardY - 14f)
                 quadTo(
                     cardX + (targetX - cardX) * 0.25f,
-                    cardY - 90f,
+                    cardY - 105f,
                     targetX,
                     targetY
                 )
             }
-            val stroke = GestureDescription.StrokeDescription(path, 0L, 175L)
+            val stroke = GestureDescription.StrokeDescription(path, 0L, 200L)
             val gesture = GestureDescription.Builder().addStroke(stroke).build()
             val done = CompletableDeferred<Boolean>()
             val dispatched = dispatchGesture(
@@ -91,7 +92,7 @@ class BotAccessibilityService : AccessibilityService() {
                 null
             )
             if (!dispatched) return false
-            withTimeoutOrNull(340L) { done.await() } ?: true
+            withTimeoutOrNull(380L) { done.await() } ?: true
         } catch (_: Exception) {
             false
         }

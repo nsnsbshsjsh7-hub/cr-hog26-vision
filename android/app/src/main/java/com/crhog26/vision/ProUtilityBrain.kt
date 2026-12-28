@@ -98,7 +98,7 @@ class ProUtilityBrain {
             if (nm == "blank") continue
             if (i == lastPlayedSlot && dtLast < 0.85) continue
             val spec = CardDb.get(nm)
-            val canAfford = (el + 0.15f >= spec.elixir) && (st.ready[i] || rawEl >= spec.elixir + 1 || rawEl >= 9)
+            val canAfford = (el >= spec.elixir.toFloat() - 0.02f) && (st.ready[i] || rawEl >= spec.elixir + 1)
             if (canAfford) {
                 affordable.add(i to spec)
             }

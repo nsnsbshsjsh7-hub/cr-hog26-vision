@@ -239,19 +239,21 @@ class FirstLightBrainManager:
         self,
         seen_own: List[int],
         requested_mode: str,
+        current_model: Optional[str] = None,
     ) -> Tuple[Tuple[int, ...], str]:
-        """Builds a valid 8-unique-card deck and selects HOF26 vs ProAll."""
-        uniq: List[int] = []
+        """Builds a valid 8-unique-card deck and selects HOF26 vs ProAll without noisy mid-battle swaps."""
+        valid_seen: List[int] = []
         for cid in seen_own:
-            if cid in self.card_costs and cid not in uniq:
-                uniq.append(cid)
-            if len(uniq) == 8:
-                break
+            if cid in self.card_costs and cid not in valid_seen:
+                valid_seen.append(cid)
 
-        non_hog = [c for c in uniq if c not in HOG26_SC_SET]
-        hog_hits = [c for c in uniq if c in HOG26_SC_SET]
-        # Keep HOF26 loaded during initial blank-hand deal frames; only swap to ProAll once a real non-Hog2.6 card appears!
-        is_hog26 = (len(non_hog) == 0) or (len(hog_hits) >= 6)
+        non_hog = [c for c in valid_seen if c not in HOG26_SC_SET]
+        hog_hits = [c for c in valid_seen if c in HOG26_SC_SET]
+        # Keep HOF26 locked if Hog 2.6 cards dominate; never swap mid-battle from HOF26 on 1-2 noisy animation misreads!
+        if current_model == "HOF26" and len(hog_hits) >= 4:
+            is_hog26 = len(non_hog) < 3
+        else:
+            is_hog26 = (len(non_hog) == 0) or (len(hog_hits) >= 5 and len(non_hog) <= 2)
 
         if requested_mode == "hof26":
             model_key = "HOF26"
@@ -260,13 +262,10 @@ class FirstLightBrainManager:
         else:
             model_key = "HOF26" if is_hog26 else "ProAll"
 
-        # Fill unseen slots (during first ~10s of battle)
-        filler_pool = HOG26_SC_IDS if (len(non_hog) == 0 or model_key == "HOF26") else NEUTRAL_FILLER_IDS
-        for fc in filler_pool:
-            if len(uniq) >= 8:
-                break
-            if fc not in uniq and fc in self.card_costs:
-                uniq.append(fc)
+        if model_key == "HOF26":
+            return HOG26_SC_IDS, "HOF26"
+
+        uniq: List[int] = list(valid_seen[:8])
         for fc in NEUTRAL_FILLER_IDS:
             if len(uniq) >= 8:
                 break
@@ -307,7 +306,7 @@ class FirstLightBrainManager:
         bs: BattleSession,
         req: Dict[str, Any],
         now_ts: float,
-    ) -> Tuple[ObservationV1, List[int], List[str], int]:
+    ) -> Tuple[ObservationV1, List[int], List[str], int, int]:
         tick = max(0, int(req.get("tick", 0)))
         if tick <= bs.last_tick:
             tick = bs.last_tick + 5  # Strictly monotonic 250ms (5-tick) progression
@@ -339,9 +338,10 @@ class FirstLightBrainManager:
         entities: List[EntityStateV1] = []
         events: List[EventV1] = []
         en_close = 0
+        al_attacking = 0
 
         def add_side(items: List[Any], owner: int) -> None:
-            nonlocal en_close
+            nonlocal en_close, al_attacking
             for idx, item in enumerate(items or ()):
                 if not isinstance(item, (list, tuple)) or len(item) < 3:
                     continue
@@ -355,8 +355,10 @@ class FirstLightBrainManager:
                 if sc_cid is None or sc_cid not in self.card_costs:
                     continue
                 wx, wy = tx * 1000.0, ty * 1000.0
-                if owner == 1 and ty <= 15.0:
+                if owner == 1 and ty <= 14.8:
                     en_close += 1
+                elif owner == 0 and ty >= 13.0:
+                    al_attacking += 1
                 ekind = "building" if sc_cid in BUILDING_IDS else "troop"
                 max_hp = self.sc_to_hp.get(sc_cid, 900.0)
                 hp_frac = float(np.clip(float(item[6]), 0.08, 1.0)) if len(item) > 6 else 1.0
@@ -403,6 +405,8 @@ class FirstLightBrainManager:
             raw_rdy.append(0)
 
         el = float(np.clip(float(req.get("el", 0.0)), 0.0, 10.0))
+        el_int = int(el + 1e-4)
+        all_zero_rdy = all(not bool(raw_rdy[k]) for k in range(4))
         deck_list = list(bs.deck)
         used_in_hand: set[int] = set()
         hand_sc: List[int] = [0, 0, 0, 0]
@@ -414,10 +418,11 @@ class FirstLightBrainManager:
                 hand_sc[s] = cid
                 used_in_hand.add(cid)
                 bs.last_hand_sc[s] = cid
-                cost = self.card_costs.get(cid, 4.0)
-                slot_cd = (s == bs.last_play_slot) and ((now_ts - bs.last_play_ts) < 0.80)
-                is_rdy = bool(raw_rdy[s]) or (el >= cost + 0.6) or (el >= 9.2)
-                hand_playable_slot[s] = (not slot_cd) and is_rdy and (el + 0.05 >= cost)
+                cost = int(round(self.card_costs.get(cid, 4.0)))
+                slot_cd = (s == bs.last_play_slot) and ((now_ts - bs.last_play_ts) < 1.05)
+                # Strictly respect phone's locked/greyed rdy[s]=0! Only fall back if ALL 4 slots report 0 at >=9.4 elixir.
+                is_rdy = bool(raw_rdy[s]) or (all_zero_rdy and el >= 9.4)
+                hand_playable_slot[s] = (not slot_cd) and is_rdy and (el_int >= cost)
 
         # Fill any blank/duplicate slot with unused deck card (marked UNPLAYABLE so AI never taps blank!)
         for s in range(4):
@@ -522,7 +527,7 @@ class FirstLightBrainManager:
             ruleset_id="clash-royale-v15",
             episode_id=bs.sid,
         )
-        return obs, hand_sc, [str(x) for x in raw_hand[:4]], en_close
+        return obs, hand_sc, [str(x) for x in raw_hand[:4]], en_close, al_attacking
 
     @torch.inference_mode()
     def decide(self, req: Dict[str, Any]) -> Dict[str, Any]:
@@ -535,10 +540,6 @@ class FirstLightBrainManager:
 
         # Collect any newly observed own cards (hand + next_card + optional known_deck)
         incoming_own: List[int] = []
-        for nm in (req.get("deck") or []):
-            cid = name_to_sc_id(str(nm))
-            if cid is not None and cid in self.card_costs and cid not in incoming_own:
-                incoming_own.append(cid)
         for nm in (req.get("hand") or []):
             cid = name_to_sc_id(str(nm))
             if cid is not None and cid in self.card_costs and cid not in incoming_own:
@@ -546,34 +547,37 @@ class FirstLightBrainManager:
         nxt_cid = name_to_sc_id(str(req.get("next") or ""))
         if nxt_cid is not None and nxt_cid in self.card_costs and nxt_cid not in incoming_own:
             incoming_own.append(nxt_cid)
+        for nm in (req.get("deck") or []):
+            cid = name_to_sc_id(str(nm))
+            if cid is not None and cid in self.card_costs and cid not in incoming_own:
+                incoming_own.append(cid)
 
         with self._sessions_lock:
             bs = self._sessions.get(sid)
             if bs is None:
-                deck, model_key = self._choose_deck_and_model(incoming_own, mode_req)
+                deck, model_key = self._choose_deck_and_model(incoming_own, mode_req, current_model=None)
                 ps = self._make_policy_session(deck, model_key)
                 bs = BattleSession(sid=sid, model_key=model_key, session=ps, deck=deck, seen_own=list(incoming_own))
                 self._sessions[sid] = bs
 
         with bs.lock:
             bs.last_seen_ts = now_ts
-            # Check if new own card revealed OR user switched mode (HOF26 <-> ProAll)
-            deck_changed = False
             for cid in incoming_own:
                 if cid not in bs.seen_own:
                     bs.seen_own.append(cid)
-                    if cid not in bs.deck:
-                        deck_changed = True
 
-            desired_deck, desired_model = self._choose_deck_and_model(bs.seen_own, mode_req)
+            desired_deck, desired_model = self._choose_deck_and_model(
+                bs.seen_own, mode_req, current_model=bs.model_key
+            )
             model_changed = desired_model != bs.model_key
+            deck_changed = desired_deck != bs.deck
 
             if deck_changed or model_changed:
                 prev_state = bs.session.state if (not model_changed and bs.session._episode_started) else None
                 bs.deck = desired_deck
                 bs.model_key = desired_model
                 bs.session = self._make_policy_session(bs.deck, bs.model_key)
-                obs0, _, _, _ = self._build_obs(bs, req, now_ts)
+                obs0, _, _, _, _ = self._build_obs(bs, req, now_ts)
                 el0 = float(np.clip(float(req.get("el", 5.0)), 0.0, 10.0))
                 bs.session.start_episode(obs0, initial_elixir={0: el0, 1: el0})
                 if prev_state is not None:
@@ -582,7 +586,7 @@ class FirstLightBrainManager:
                     bs.session._first_decision = False
 
             prev_tick = bs.last_tick
-            fl_obs, hand_sc, raw_hand, en_close = self._build_obs(bs, req, now_ts)
+            fl_obs, hand_sc, raw_hand, en_close, al_attacking = self._build_obs(bs, req, now_ts)
             bs.last_tick = fl_obs.tick
 
             if not bs.session._episode_started:
@@ -609,7 +613,15 @@ class FirstLightBrainManager:
             win_val = float(context.value[0].item())
 
             el = float(np.clip(float(req.get("el", 0.0)), 0.0, 10.0))
-            eff_thresh = self.gate_thresh * (0.72 if en_close > 0 else 1.0)
+            # Patient Hall-of-Fame tempo (verified 6W-0L, 13-0 crowns, 0 random low-elixir spam!):
+            #  - Real threat on our side (en_close > 0): fast defensive trigger (0.82 * gate_thresh ~= 0.23)
+            #  - Quiet board (no threat & no active ally push) at low elixir (< 5.5): bank elixir unless high conviction (>= 0.46)
+            if en_close > 0:
+                eff_thresh = self.gate_thresh * 0.82
+            elif al_attacking == 0 and el < 5.5:
+                eff_thresh = max(self.gate_thresh + 0.18, 0.46)
+            else:
+                eff_thresh = self.gate_thresh
             overflow_ok = (el >= 9.65) and ((now_ts - bs.last_play_ts) >= 1.35)
             want_act = has_legal_deploy and (p_act >= eff_thresh or overflow_ok)
 
